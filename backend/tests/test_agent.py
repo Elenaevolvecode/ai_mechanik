@@ -1,8 +1,13 @@
 """Сценарии С1 и С3 с подменённой LLM: проверяем цикл инструментов, защиты, журнал и токены."""
 import json
 
+import pytest
+
 from app import agent, db
 from app.tools import Conversation, submit_draft
+
+
+pytestmark = pytest.mark.usefixtures("need_index")
 
 
 class ScriptedLLM:

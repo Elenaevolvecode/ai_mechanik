@@ -1,6 +1,10 @@
+import pytest
+
 from app import tools
 from app.rag import get_index
 from app.tools import Conversation
+
+pytestmark = pytest.mark.usefixtures("need_index")
 
 
 def _conv(vid, sid, diagnose=True):

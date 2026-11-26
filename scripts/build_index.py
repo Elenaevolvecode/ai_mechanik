@@ -57,6 +57,13 @@ def main():
     ap.add_argument("--no-embed", action="store_true", help="не считать эмбеддинги")
     args = ap.parse_args()
 
+    missing = [m.file for m in MANUALS if not manual_path(m).exists()]
+    if missing:
+        print(f"Не найдены PDF руководств в папке {settings.manuals_dir}:")
+        for f in missing:
+            print("  -", f)
+        print("Положите файлы в эту папку или укажите другую в .env (MANUALS_DIR). См. README, раздел «Руководства».")
+        sys.exit(1)
     settings.index_dir.mkdir(parents=True, exist_ok=True)
     chunks, empty_pages = [], {}
     for m in MANUALS:

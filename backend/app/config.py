@@ -8,6 +8,13 @@ ROOT = Path(__file__).resolve().parents[2]
 load_dotenv(ROOT / ".env")
 
 
+def _path(name: str, default: Path) -> Path:
+    """Путь из .env; относительный путь считается от корня проекта."""
+    raw = os.getenv(name)
+    p = Path(raw).expanduser() if raw else default
+    return p if p.is_absolute() else ROOT / p
+
+
 def _list(name: str, default: str) -> list[str]:
     return [x.strip() for x in os.getenv(name, default).split(",") if x.strip()]
 
@@ -37,13 +44,13 @@ class Settings:
     max_agent_steps: int = int(os.getenv("MAX_AGENT_STEPS", "8"))
 
     # Пути
-    manuals_dir: Path = Path(os.getenv("MANUALS_DIR", ROOT / "manuals"))
-    vehicles_path: Path = Path(os.getenv("VEHICLES_PATH", ROOT / "mock" / "data" / "vehicles.json"))
-    fault_types_path: Path = Path(os.getenv("FAULT_TYPES_PATH", ROOT / "mock" / "data" / "fault_types.json"))
-    index_dir: Path = Path(os.getenv("INDEX_DIR", ROOT / "data" / "index"))
-    db_path: Path = Path(os.getenv("DB_PATH", ROOT / "data" / "mechanic.sqlite3"))
-    log_path: Path = Path(os.getenv("AGENT_LOG_PATH", ROOT / "logs" / "agent.jsonl"))
-    frontend_dist: Path = Path(os.getenv("FRONTEND_DIST", ROOT / "frontend" / "dist"))
+    manuals_dir: Path = _path("MANUALS_DIR", ROOT / "manuals")
+    vehicles_path: Path = _path("VEHICLES_PATH", ROOT / "mock" / "data" / "vehicles.json")
+    fault_types_path: Path = _path("FAULT_TYPES_PATH", ROOT / "mock" / "data" / "fault_types.json")
+    index_dir: Path = _path("INDEX_DIR", ROOT / "data" / "index")
+    db_path: Path = _path("DB_PATH", ROOT / "data" / "mechanic.sqlite3")
+    log_path: Path = _path("AGENT_LOG_PATH", ROOT / "logs" / "agent.jsonl")
+    frontend_dist: Path = _path("FRONTEND_DIST", ROOT / "frontend" / "dist")
 
 
 settings = Settings()

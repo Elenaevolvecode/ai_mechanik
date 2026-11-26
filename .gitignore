@@ -9,8 +9,16 @@ __pycache__/
 venv/
 .pytest_cache/
 
-# сгенерированные данные
+# Руководства и RAG-индексы: заказчик запретил хранить их в репозитории (в т.ч. в истории)
+manuals/
+*.pdf
 data/index/
+index/
+*.npy
+*chunks*.jsonl
+empty_pages.json
+
+# сгенерированные данные
 data/*.sqlite3
 data/*.sqlite3-*
 logs/

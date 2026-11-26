@@ -40,8 +40,15 @@ def mocks(tmp_path_factory):
     tmp = tmp_path_factory.mktemp("data")
     db.reset_for_tests(tmp / "test.sqlite3")
     settings.log_path = tmp / "agent.jsonl"
-    if not (settings.index_dir / "chunks.jsonl").exists():
-        subprocess.run([sys.executable, str(ROOT / "scripts" / "build_index.py"), "--no-embed"], check=True)
+    if not (settings.index_dir / "chunks.jsonl").exists() and settings.manuals_dir.exists():
+        subprocess.run([sys.executable, str(ROOT / "scripts" / "build_index.py"), "--no-embed"], check=False)
     yield urls
     for p in procs:
         p.terminate()
+
+
+@pytest.fixture
+def need_index():
+    """Тесты поиска требуют индекс; руководства в репозиторий не входят (см. README)."""
+    if not (settings.index_dir / "chunks.jsonl").exists():
+        pytest.skip(f"нет индекса в {settings.index_dir}: положите PDF в MANUALS_DIR и выполните scripts/build_index.py")
