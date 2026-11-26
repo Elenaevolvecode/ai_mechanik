@@ -84,14 +84,16 @@ def assess(diag: dict, vehicle: dict) -> dict:
             res["instruction"] = ("Объяснить, что модель не уверена, ремонт не проводить и заявку не создавать. Рекомендовать "
                                   "повторную диагностику " + ("ДО выпуска в рейс." if before_trip else
                                                              "на следующем заезде, в рейс выпустить можно.")
-                                  + " Можно кратко сказать, что проверить при повторном заезде, со ссылкой на руководство.")
+                                  + " Одной фразой скажи о динамике из history.summary. Можно кратко сказать, что проверить "
+                                  "при повторном заезде, со ссылкой на руководство.")
         else:
             urgency, ubasis = urgency_for(a_type, score)
             basis.append(f"Уверенное отклонение: confidence {conf:.2f} ≥ {thr:.2f}, запись без помех.")
             res.update(decision="repair", ticket_allowed=True, urgency=urgency, urgency_basis=ubasis)
             res["instruction"] = ("Найти в руководстве на этот двигатель (search_manual) проверки и нормативы. Ответ: что случилось "
                                   "простыми словами → чем грозит и насколько срочно → пошаговые проверки с нормативами → "
-                                  "возможный ремонт → источник (ссылки cite) → ограничения. Предложить создать заявку.")
+                                  "возможный ремонт → источник (ссылки cite) → ограничения. В «Чем грозит» одной фразой скажи о динамике "
+                                  "из history.summary (растёт ли отклонение, повторяется ли тип). Предложить создать заявку.")
     if res["decision"] in ("repair", "recheck") and a_type in SEARCH_HINTS:
         res["search_hints"] = SEARCH_HINTS[a_type]
     res["title"] = DECISION_TITLES[res["decision"]]

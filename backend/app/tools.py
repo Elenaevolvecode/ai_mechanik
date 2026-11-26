@@ -12,6 +12,7 @@ import uuid
 
 from . import db, fleet, services
 from .agent_log import log_step
+from .history import vehicle_history
 from .manuals import BY_DESIGNATION, BY_ID, manuals_for_engine
 from .policy import assess
 from .rag import get_index
@@ -57,8 +58,9 @@ TOOL_SCHEMAS = [
     }},
     {"type": "function", "function": {
         "name": "get_vehicle_history",
-        "description": ("История этой машины: прошлые проверки (статус, тип, anomaly_score, дата) и созданные ранее заявки. "
-                        "Вызывай, чтобы сравнить текущий результат с прошлыми или когда механик спрашивает об истории."),
+        "description": ("История этой машины: прошлые проверки (статус, тип, anomaly_score, дата), динамика anomaly_score, "
+                        "повторы того же типа и созданные ранее заявки. Вызывай после get_diagnosis при отклонении или "
+                        "передиагностике, чтобы сравнить с прошлыми проверками, и когда механик спрашивает об истории."),
         "parameters": {"type": "object", "properties": {}, "additionalProperties": False},
     }},
 ]
@@ -122,6 +124,12 @@ def get_diagnosis(conv: Conversation) -> dict:
          diag.get("anomaly_score"), diag.get("confidence"), diag.get("signal_quality"), a["decision"], a["urgency"],
          db.dumps(diag)))
     out = {"diagnosis": diag, "vehicle": fleet.vehicle_card(v), "assessment": a}
+    if a["decision"] != "failed":  # B1: память по машине — динамика и прошлые заявки сразу в результате
+        h = vehicle_history(conv.vehicle_id, conv.session_id)
+        out["history"] = {"trend": h["trend"], "summary": h["summary"],
+                          "previous_checks": [f"{c['checked_at'][:10]} {c['session_id']}: {c['decision_title']}"
+                                              + (f", {c['anomaly_type']}, балл {c['anomaly_score']}" if c["anomaly_type"] else "")
+                                              for c in h["checks"][:-1]]}
     if a["decision"] == "failed":
         out["do_not_conclude"] = True
         out["note"] = "Запись непригодна. Выводов о двигателе не делать, попросить повторить запись."
@@ -226,17 +234,10 @@ def create_ticket(conv: Conversation, conclusion: str, operations: list, spare_p
 
 
 def get_vehicle_history(conv: Conversation) -> dict:
-    v = conv.vehicle
-    sessions = [{k: s.get(k) for k in ("session_id", "checked_at", "status", "anomaly_type", "anomaly_title",
-                                         "anomaly_score", "confidence", "signal_quality")} for s in v["sessions"]]
-    current = next((s for s in sessions if s["session_id"] == conv.session_id), None)
-    if current:  # история — проверки до текущей включительно
-        sessions = [s for s in sessions if s["checked_at"] <= current["checked_at"]]
-    tickets = db.query("SELECT ticket_id, created_at, session_id, anomaly_type, urgency FROM tickets "
-                       "WHERE vehicle_id = ? ORDER BY created_at", (conv.vehicle_id,))
-    decisions = db.query("SELECT session_id, decision, max(created_at) AS at FROM diagnoses WHERE vehicle_id = ? "
-                         "GROUP BY session_id ORDER BY at", (conv.vehicle_id,))
-    return {"vehicle": fleet.vehicle_card(v), "checks": sessions, "our_tickets": tickets, "agent_decisions": decisions}
+    h = vehicle_history(conv.vehicle_id, conv.session_id)
+    h["note"] = ("Используй summary: скажи механику коротко о динамике (растёт ли отклонение, повторяется ли тип, "
+                 "были ли заявки). Будущие проверки не показываются.")
+    return h
 
 
 def submit_draft(draft_id: str) -> dict:

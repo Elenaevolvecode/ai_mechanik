@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import ReactMarkdown from 'react-markdown'
+import TrendChart from './TrendChart.jsx'
 
 export const DECISION = {
   normal: { cls: 'ok', icon: '🟢', short: 'Норма' },
@@ -65,6 +66,7 @@ export default function VerdictCard({ card, diagnosis, links, onOpenPage }) {
             </div>
           </section>
         )}
+        <TrendChart vehicleId={d.vehicle_id} sessionId={d.session_id} />
         {sec.parts && (
           <section className="vblock parts"><h4>🔩 Запчасти</h4>{md(sec.parts)}</section>
         )}

@@ -11,6 +11,7 @@ from pydantic import BaseModel, Field
 from . import db, fleet, services, yandex
 from .agent import run_turn
 from .config import settings
+from .history import vehicle_history
 from .manuals import BY_ID, MANUALS, manual_path, manuals_for_engine
 from .tools import Conversation, ToolError, cancel_draft, submit_draft
 
@@ -66,6 +67,14 @@ def vehicle(vehicle_id: str):
     card["tickets"] = db.query("SELECT ticket_id, created_at, session_id, anomaly_type, urgency FROM tickets "
                                "WHERE vehicle_id = ? ORDER BY created_at DESC", (vehicle_id,))
     return card
+
+
+@app.get("/api/vehicles/{vehicle_id}/history")
+def history(vehicle_id: str, session_id: str | None = None):
+    try:
+        return vehicle_history(vehicle_id, session_id)
+    except KeyError:
+        raise HTTPException(404, "Машина не найдена")
 
 
 @app.post("/api/conversations")

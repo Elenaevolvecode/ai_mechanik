@@ -78,7 +78,7 @@ def test_draft_then_submit_to_toir():
     again = tools.submit_draft(res["draft_id"])  # повторное нажатие не создаёт вторую заявку
     assert again["ticket_id"] == out["ticket_id"] and again["already_sent"]
     hist = tools.get_vehicle_history(Conversation.load(c.id))
-    assert any(t["ticket_id"] == out["ticket_id"] for t in hist["our_tickets"])
+    assert any(t["ticket_id"] == out["ticket_id"] for t in hist["tickets"])
 
 
 def test_quote_check_detects_paraphrase():

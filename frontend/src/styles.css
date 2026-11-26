@@ -135,3 +135,24 @@ button { font: inherit; cursor: pointer; }
 .more-btn { width: 100%; min-height: 44px; margin-top: 4px; border-radius: 10px; border: 1px dashed var(--accent);
   background: transparent; color: var(--accent); font-size: 16px; }
 .msg { scroll-margin-top: 100px; }
+
+/* --- B2: динамика --- */
+.trend-label { font-size: 17px; font-weight: 700; margin: 2px 0 4px; }
+.trend-label.up { color: var(--bad-b); }
+.trend-svg { width: 100%; height: auto; display: block; touch-action: manipulation; }
+.trend-svg .grid { stroke: var(--border); stroke-width: 1; }
+.trend-svg .ref-line { stroke: var(--muted); stroke-width: 1; stroke-dasharray: 4 4; }
+.trend-svg .axis { fill: var(--muted); font-size: 11px; }
+.trend-svg .axis.strong { fill: var(--text); font-weight: 700; }
+.trend-svg .series { fill: none; stroke: var(--accent); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.trend-svg .mark { fill: var(--accent); stroke: var(--card); stroke-width: 2; }
+.trend-svg .mark.cur { fill: var(--text); }
+.trend-svg .mark.failed { fill: var(--card); stroke: var(--muted); stroke-width: 2; }
+.trend-svg .val { fill: var(--text); font-size: 13px; font-weight: 700; }
+.trend-svg .hit { fill: transparent; cursor: pointer; }
+.trend-tip { font-size: 15px; padding: 6px 8px; border-radius: 8px; background: var(--bg); }
+.trend-hint { font-size: 13px; }
+.trend-summary { font-size: 15px; margin: 6px 0 0; }
+.trend-table { width: 100%; border-collapse: collapse; font-size: 14px; }
+.trend-table th, .trend-table td { text-align: left; padding: 4px 6px; border-bottom: 1px solid var(--border); }
+.trend-table tr.cur td { font-weight: 700; }
