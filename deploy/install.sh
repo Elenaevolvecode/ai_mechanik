@@ -1,18 +1,23 @@
 #!/usr/bin/env bash
-# Установка стенда «Цифровой механик» на чистый сервер Ubuntu 22.04/24.04 одной командой.
+# Установка стенда «Цифровой механик» на чистый сервер Ubuntu 22.04/24.04 (пошагово — docs/ДЕПЛОЙ.md).
 #
-#   curl -fsSL https://raw.githubusercontent.com/Elenaevolvecode/ai_mechanik/main/deploy/install.sh -o install.sh
-#   bash install.sh
+# Репозитории приватные, поэтому код скачивается с токеном GitHub (только чтение):
+#   read -rsp "Токен GitHub: " GITHUB_TOKEN && export GITHUB_TOKEN && echo
+#   git clone https://x-access-token:$GITHUB_TOKEN@github.com/Elenaevolvecode/ai_mechanik.git /opt/ai_mechanik
+#   bash /opt/ai_mechanik/deploy/install.sh
 #
 # Скрипт спросит: токен GitHub (чтение приватного репозитория с PDF), API-ключ Yandex AI Studio и ID каталога.
 # Можно передать заранее переменными окружения: GITHUB_TOKEN, YANDEX_API_KEY, YANDEX_FOLDER_ID, DOMAIN.
 # Повторный запуск безопасен: обновит код, пересоберёт и перезапустит, уже введённое не спрашивает.
 set -euo pipefail
 
+# Всё тело в функции: скрипт обновляет свою же папку (git reset), bash должен прочитать его целиком заранее
+main() {
+
 BASE="${INSTALL_DIR:-/opt}"
 APP_DIR="$BASE/ai_mechanik"
 MAN_DIR="$BASE/ai_mech"
-APP_REPO="https://github.com/Elenaevolvecode/ai_mechanik.git"
+APP_REPO="github.com/Elenaevolvecode/ai_mechanik.git"
 APP_BRANCH="${APP_BRANCH:-main}"
 MAN_REPO="github.com/Elenaevolvecode/ai_mech.git"
 
@@ -20,6 +25,30 @@ say()  { printf '\n\033[1;34m==> %s\033[0m\n' "$*"; }
 fail() { printf '\n\033[1;31mОШИБКА: %s\033[0m\n' "$*"; exit 1; }
 
 [ "$(id -u)" -eq 0 ] || fail "Запустите от root: sudo bash install.sh"
+
+ask_token() {
+  if [ -z "${GITHUB_TOKEN:-}" ]; then
+    echo "Нужен токен GitHub с доступом на чтение к репозиториям ai_mechanik и ai_mech (docs/ДЕПЛОЙ.md, шаг 2)."
+    read -rsp "Вставьте токен GitHub (символы не отображаются) и нажмите Enter: " GITHUB_TOKEN; echo
+  fi
+  [ -n "$GITHUB_TOKEN" ] || fail "Токен не введён"
+}
+
+# git fetch/clone без токена (публичный репозиторий), а если не вышло — с токеном; токен на диск не пишется
+git_get() {  # git_get <repo без https://> <папка> <ветка>
+  local repo="$1" dir="$2" branch="$3"
+  if [ -d "$dir/.git" ]; then
+    git -C "$dir" fetch -q "https://$repo" "$branch" 2>/dev/null || { ask_token; git -C "$dir" fetch -q "https://x-access-token:${GITHUB_TOKEN}@$repo" "$branch"; } \
+      || fail "Не удалось обновить $repo: проверьте токен"
+    git -C "$dir" reset -q --hard FETCH_HEAD
+  else
+    GIT_TERMINAL_PROMPT=0 git clone -q --depth 1 --branch "$branch" "https://$repo" "$dir" 2>/dev/null || {
+      ask_token; rm -rf "$dir"
+      git clone -q --depth 1 --branch "$branch" "https://x-access-token:${GITHUB_TOKEN}@$repo" "$dir"; } \
+      || fail "Не удалось скачать $repo: проверьте, что у токена есть доступ к этому репозиторию"
+    git -C "$dir" remote set-url origin "https://$repo"
+  fi
+}
 
 say "1/7 Системные пакеты"
 if ! command -v git >/dev/null || ! command -v curl >/dev/null; then
@@ -33,28 +62,18 @@ fi
 docker compose version >/dev/null 2>&1 || fail "Не установился docker compose"
 
 say "3/7 Код приложения ($APP_DIR)"
-if [ -d "$APP_DIR/.git" ]; then
-  git -C "$APP_DIR" fetch -q origin "$APP_BRANCH" && git -C "$APP_DIR" reset -q --hard FETCH_HEAD
-else
-  git clone -q --branch "$APP_BRANCH" "$APP_REPO" "$APP_DIR"
-fi
+export GIT_TERMINAL_PROMPT=0
+git_get "$APP_REPO" "$APP_DIR" "$APP_BRANCH"
 
 say "4/7 PDF руководств из приватного репозитория ($MAN_DIR)"
 if [ -d "$MAN_DIR/.git" ] && ls "$MAN_DIR"/*.pdf >/dev/null 2>&1; then
   echo "Уже скачаны: $(ls "$MAN_DIR"/*.pdf | wc -l) PDF"
 else
-  if [ -z "${GITHUB_TOKEN:-}" ]; then
-    echo "Нужен токен GitHub с доступом на чтение к репозиторию ai_mech (как получить — docs/ДЕПЛОЙ.md, шаг 2)."
-    read -rsp "Вставьте токен GitHub (символы не отображаются) и нажмите Enter: " GITHUB_TOKEN; echo
-  fi
-  [ -n "$GITHUB_TOKEN" ] || fail "Токен не введён"
   rm -rf "$MAN_DIR"
-  git clone -q --depth 1 "https://x-access-token:${GITHUB_TOKEN}@${MAN_REPO}" "$MAN_DIR" \
-    || fail "Не удалось скачать ai_mech: проверьте токен и что у него есть доступ к репозиторию ai_mech"
-  git -C "$MAN_DIR" remote set-url origin "https://${MAN_REPO}"   # токен на диске не храним
-  unset GITHUB_TOKEN
+  git_get "$MAN_REPO" "$MAN_DIR" main
   echo "Скачано PDF: $(ls "$MAN_DIR"/*.pdf | wc -l)"
 fi
+unset GITHUB_TOKEN
 
 say "5/7 Настройки (.env)"
 ENV_FILE="$APP_DIR/.env"
@@ -110,3 +129,5 @@ else
   printf '\n\033[1;33mСайт запущен, но HTTPS ещё не ответил (сертификат может выпускаться пару минут).\n'
   printf 'Откройте https://%s через 2–3 минуты. Если не открывается — docs/ДЕПЛОЙ.md, раздел «Если что-то не так».\033[0m\n' "$DOMAIN"
 fi
+}
+main "$@"
