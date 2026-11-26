@@ -7,6 +7,7 @@
   только после подтверждения механиком (submit_draft).
 """
 import json
+import re
 import uuid
 
 from . import db, fleet, services
@@ -155,6 +156,14 @@ def _normalize_manual(name: str) -> str | None:
     return None
 
 
+_MD_LINK = re.compile(r"\s*\[([^\]]*)\]\((?:page:)[^)]*\)")
+
+
+def _plain(text: str) -> str:
+    """Убирает из текста заявки markdown-ссылки на страницы: источники передаются в references."""
+    return re.sub(r"\s{2,}", " ", _MD_LINK.sub("", text)).strip(" ;,")
+
+
 def validate_ticket(conv: Conversation, conclusion: str, operations: list, spare_parts: list,
                     references: list) -> tuple[dict, list[str]]:
     """Проверка заявки. Возвращает (payload, ошибки). При ошибках заявку не отправляем."""
@@ -168,9 +177,9 @@ def validate_ticket(conv: Conversation, conclusion: str, operations: list, spare
         errors.append("Уверенность модели низкая: по правилам нужна повторная диагностика, а не ремонт. Заявку не создаём.")
     elif a["decision"] == "not_applicable":
         errors.append("Тип неисправности не подходит к этому двигателю, процедуры в руководстве нет: нужна дефектовка без заявки.")
-    conclusion = (conclusion or "").strip()
-    operations = [str(o).strip() for o in (operations or []) if str(o).strip()]
-    spare_parts = [str(p).strip() for p in (spare_parts or []) if str(p).strip()]
+    conclusion = _plain(conclusion or "")
+    operations = [_plain(str(o)) for o in (operations or []) if _plain(str(o))]
+    spare_parts = [_plain(str(p)) for p in (spare_parts or []) if _plain(str(p))]
     if not conclusion:
         errors.append("Пустой диагноз (conclusion).")
     if not operations:
