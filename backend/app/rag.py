@@ -112,6 +112,7 @@ class ManualIndex:
                 "pdf_page": page,
                 "cite": f"[{m.designation}, стр. {page}](page:{m.id}/{page})",
                 "text": "\n…\n".join(v["parts"]),
+                "ocr": bool(v["chunk"].get("is_ocr")),
                 "score": round(v["score"], 4),
             })
         return out

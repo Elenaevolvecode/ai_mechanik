@@ -107,6 +107,11 @@ mkdir -p "$APP_DIR/data" "$APP_DIR/logs"
 say "6/7 Сборка (3–5 минут)"
 docker compose build -q
 
+if [ "${OCR:-0}" = "1" ]; then
+  say "OCR страниц-чертежей (~5 минут)"
+  docker compose run --rm --no-deps app python scripts/ocr_pages.py
+  REINDEX=1
+fi
 if [ ! -f "$APP_DIR/data/index/embeddings.npy" ] || [ "${REINDEX:-0}" = "1" ]; then
   say "Индекс руководств (5–8 минут: эмбеддинги Яндекса)"
   docker compose run --rm --no-deps app python scripts/build_index.py

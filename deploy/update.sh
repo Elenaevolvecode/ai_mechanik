@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Обновить стенд до последней версии из main:   bash /opt/ai_mechanik/deploy/update.sh
 # Перестроить индекс (после смены PDF или модели эмбеддингов):   REINDEX=1 bash /opt/ai_mechanik/deploy/update.sh
+# Распознать страницы-чертежи (OCR) и перестроить индекс:         OCR=1 bash /opt/ai_mechanik/deploy/update.sh
 set -euo pipefail
 
 # Всё тело в функции: скрипт обновляет свою же папку (git reset), bash должен прочитать его целиком заранее
@@ -17,6 +18,10 @@ fi
 git reset -q --hard FETCH_HEAD
 cd deploy
 docker compose build -q
+if [ "${OCR:-0}" = "1" ]; then  # распознать страницы-картинки (~5 минут), затем обязательно перестроить индекс
+  docker compose run --rm --no-deps app python scripts/ocr_pages.py
+  REINDEX=1
+fi
 if [ "${REINDEX:-0}" = "1" ]; then
   docker compose run --rm --no-deps app python scripts/build_index.py
 fi

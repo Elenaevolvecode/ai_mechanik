@@ -28,6 +28,8 @@ class Settings:
     yandex_chat_model: str = os.getenv("YANDEX_CHAT_MODEL", "yandexgpt-5.1")
     # Модель для перевода ответа на язык механика (по умолчанию — та же, что для агента)
     yandex_translate_model: str = os.getenv("YANDEX_TRANSLATE_MODEL", "")
+    # Мультимодальная модель для OCR страниц-картинок (проверено 27.11: qwen3.6 читает изображения)
+    yandex_vision_model: str = os.getenv("YANDEX_VISION_MODEL", "qwen3.6-35b-a3b/latest")
     yandex_embed_doc_model: str = os.getenv("YANDEX_EMBED_DOC_MODEL", "text-search-doc/latest")
     yandex_embed_query_model: str = os.getenv("YANDEX_EMBED_QUERY_MODEL", "text-search-query/latest")
     embed_workers: int = int(os.getenv("YANDEX_EMBED_WORKERS", "8"))

@@ -171,7 +171,10 @@ def search_manual(conv: Conversation, query: str) -> dict:
         return {**tr, "engine_model": engine, "manuals": docs, "results": [],
                 "note": f"В руководствах на {engine} ничего не найдено по этому запросу."}
     return {**tr, "engine_model": engine, "manuals": docs,
-            "results": [{k: r[k] for k in ("manual", "pdf_page", "cite", "text")} for r in results],
+            "results": [{**{k: r[k] for k in ("manual", "pdf_page", "cite", "text")},
+                         **({"source": "OCR: распознано с изображения страницы, цифры могут быть ошибочны — "
+                                       "нормативы отсюда не брать, только сослаться на рисунок"} if r.get("ocr") else {})}
+                        for r in results],
             "note": "Цифры и процедуры бери только из этих фрагментов. Если ответа в них нет — так и скажи."}
 
 

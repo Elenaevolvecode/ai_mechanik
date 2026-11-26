@@ -66,12 +66,24 @@ def main():
         sys.exit(1)
     settings.index_dir.mkdir(parents=True, exist_ok=True)
     chunks, empty_pages = [], {}
+    ocr = {}
+    ocr_path = settings.index_dir / "ocr_pages.jsonl"
+    if ocr_path.exists():  # распознанный текст страниц-картинок (scripts/ocr_pages.py)
+        for line in ocr_path.open(encoding="utf-8"):
+            r = json.loads(line)
+            if r.get("text"):
+                ocr[(r["manual_id"], r["pdf_page"])] = r["text"]
+        print(f"OCR: {len(ocr)} страниц")
     for m in MANUALS:
         path = manual_path(m)
         doc = pymupdf.open(path)
         empty = []
         for pno in range(doc.page_count):
             text = clean_page_text(doc[pno].get_text())
+            is_ocr = False
+            if len(text) < 100 and (m.id, pno + 1) in ocr:
+                text = (text + "\n" if text else "") + ocr[(m.id, pno + 1)]
+                is_ocr = True
             if len(text) < MIN_PAGE_CHARS:
                 empty.append(pno + 1)
                 continue
@@ -85,6 +97,7 @@ def main():
                     "pdf_page": pno + 1,
                     "text": part,
                     "is_toc": is_toc(part),
+                    "is_ocr": is_ocr,
                     "tokens": tokenize(head + part),
                 })
         empty_pages[m.id] = empty

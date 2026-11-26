@@ -31,6 +31,10 @@ def chat_model_uri() -> str:
     return _uri("gpt", settings.yandex_chat_model)
 
 
+def vision_model_uri() -> str:
+    return _uri("gpt", settings.yandex_vision_model)
+
+
 def translate_model_uri() -> str:
     return _uri("gpt", settings.yandex_translate_model) if settings.yandex_translate_model else chat_model_uri()
 
