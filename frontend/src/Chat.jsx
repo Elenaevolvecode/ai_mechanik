@@ -4,6 +4,7 @@ import { api } from './api.js'
 import VerdictCard, { StatusStrip } from './VerdictCard.jsx'
 import PageViewer from './PageViewer.jsx'
 import RefusalCard from './RefusalCard.jsx'
+import { useBack } from './backStack.js'
 import { canListen, canSpeak, listen, speak, stopSpeaking } from './voice.js'
 import DraftCard from './DraftCard.jsx'
 
@@ -19,6 +20,8 @@ export default function Chat({ conv, config, lang }) {
   const [speaking, setSpeaking] = useState(null)
   const [showRu, setShowRu] = useState({})
   const stopRef = useRef(null)
+  const [fromVoice, setFromVoice] = useState(false)
+  useBack(Boolean(page), () => setPage(null))
   const bottom = useRef(null)
   const started = useRef(false)
 
@@ -47,7 +50,8 @@ export default function Chat({ conv, config, lang }) {
     setMessages((m) => [...m, { role: 'user', text: msg }])
     setBusy(true)
     try {
-      const r = await api.send(conv.conversation_id, msg, lang)
+      const r = await api.send(conv.conversation_id, msg, lang, fromVoice && t === undefined)
+      setFromVoice(false)
       setMessages((m) => [...m, r.message])
       if (r.message.diagnosis) setDiagnosis(r.message.diagnosis)
     } catch (e) {
@@ -66,7 +70,7 @@ export default function Chat({ conv, config, lang }) {
     setListening(true)
     stopRef.current = listen(lang, {
       onInterim: (t) => setText(t),
-      onFinal: (t) => { setText(''); send(t) },
+      onFinal: (t) => { setText(t); setFromVoice(true) },  // механик может поправить текст перед отправкой
       onEnd: () => setListening(false),
       onError: (e) => {
         setListening(false)

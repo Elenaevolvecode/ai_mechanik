@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import TrendChart from './TrendChart.jsx'
+import { useBack } from './backStack.js'
 
 // B3: панель главного механика — сводка по парку, приоритетный список, история машины по клику
 const ST = {
@@ -49,6 +50,7 @@ export default function Dashboard({ onOpenChat }) {
   const [sel, setSel] = useState(null)
   const [detail, setDetail] = useState(null)
   const [err, setErr] = useState('')
+  useBack(Boolean(sel), () => setSel(null))
 
   useEffect(() => {
     fetch('/api/fleet').then((r) => r.json()).then(setData).catch((e) => setErr(e.message))

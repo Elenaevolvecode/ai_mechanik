@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react'
+import { useBack } from './backStack.js'
 
 const fmtDate = (iso) =>
   new Date(iso).toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' })
@@ -8,6 +9,7 @@ export default function VehiclePicker({ vehicles, onStart }) {
   const [vehicle, setVehicle] = useState(null)
   const [session, setSession] = useState('')
   const [busy, setBusy] = useState(false)
+  useBack(Boolean(vehicle), () => setVehicle(null))
 
   const list = useMemo(() => {
     const s = q.trim().toLowerCase()

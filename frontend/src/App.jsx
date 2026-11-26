@@ -4,6 +4,7 @@ import VehiclePicker from './VehiclePicker.jsx'
 import Chat from './Chat.jsx'
 import Dashboard from './Dashboard.jsx'
 import { LANGS } from './voice.js'
+import { useBack } from './backStack.js'
 
 export default function App() {
   const [vehicles, setVehicles] = useState([])
@@ -32,9 +33,12 @@ export default function App() {
     }
   }
 
+  useBack(Boolean(conv), () => { sessionStorage.removeItem('conv'); setConv(null) })
+  useBack(mode === 'chief', () => { setMode('mechanic'); history.replaceState(history.state, '', '#') })
+
   const switchMode = (m) => {
     setMode(m)
-    history.replaceState(null, '', m === 'chief' ? '#chief' : '#')
+    history.replaceState(history.state, '', m === 'chief' ? '#chief' : '#')
   }
   const openFromDashboard = (vehicleId, sessionId) => {
     switchMode('mechanic')
