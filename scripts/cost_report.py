@@ -84,6 +84,7 @@ def main():
     ap.add_argument("--log", action="append", required=True, help="журнал шагов агента (JSON Lines)")
     ap.add_argument("--measure-index", action="store_true", help="замерить токены индексации на выборке (≈25 запросов)")
     ap.add_argument("--questions", type=float, default=2.5, help="вопросов механика на проверку")
+    ap.add_argument("--baseline-log", help="журнал до оптимизации — для колонки «до»")
     ap.add_argument("--out")
     args = ap.parse_args()
     recs = load_log(args.log)
@@ -146,6 +147,42 @@ def main():
                     title = STEP_TITLES[s["kind"]] + (f" №{s['step'] + 1}" if s["kind"] == "llm" and s["step"] is not None else "")
                     w(f"| {i}. «{q[:40]}» | {title} | {model_key(s['model'])} | {s['in']} | {s['cached']} | {s['out']} | {fmt(s['rub'], 3)} |")
                 w(f"| {i} | **итого за ход** | | {summarize(steps)['in']} | {summarize(steps)['cached']} | {summarize(steps)['out']} | **{fmt(summarize(steps)['rub'], 3)}** |")
+
+    # --- до оптимизации ---
+    if args.baseline_log:
+        w("\n## До оптимизации (журнал на прежнем промпте, YandexGPT 5.1)\n")
+        w("Средние по всем ходам прежних прогонов: прежний промпт ~5 тыс. символов, 6 фрагментов целиком, полные результаты "
+          "инструментов в истории, до 3 поисков на вопрос.\n")
+        brecs = load_log([args.baseline_log])
+        dec_of_conv = {}
+        for r in brecs:
+            if r["kind"] == "tool" and r["name"] == "get_diagnosis":
+                a = (r["data"].get("result") or {}).get("assessment") or {}
+                dec_of_conv.setdefault(r["conversation_id"], a.get("decision"))
+        cats = defaultdict(list)
+        convs = {r["conversation_id"] for r in brecs if r["kind"] == "user"}
+        for cid in convs:
+            for tid, steps in turn_costs(brecs, cid):
+                q = next((x["text"] for x in steps if x["kind"] == "user"), "") or ""
+                sm = summarize(steps)
+                if not sm["llm_calls"]:
+                    continue
+                k = ("diag:" + str(dec_of_conv.get(cid))) if q.lower().startswith("получить") else \
+                    ("ticket" if "заявк" in q.lower() else "question")
+                cats[k].append(sm)
+        w("| Тип хода | Ходов | Вход (сред.) | Выход (сред.) | Вызовов модели | ₽ (сред.) |")
+        w("|---|---|---|---|---|---|")
+        base = {}
+        for k in sorted(cats):
+            v = cats[k]
+            n = len(v)
+            base[k] = sum(x["rub"] for x in v) / n
+            w(f"| {k} | {n} | {sum(x['in'] for x in v) // n} | {sum(x['out'] for x in v) // n} | "
+              f"{fmt(sum(x['llm_calls'] for x in v) / n, 1)} | {fmt(base[k])} |")
+        c1 = base.get("diag:repair", 0) + base.get("ticket", 0)
+        c2 = base.get("diag:repair", 0) + base.get("question", 0)
+        c3 = 2 * base.get("diag:failed", 0)  # второй ход («Создай заявку» при сбое) — такой же короткий отказ
+        w(f"\nОценка «до» по сценариям: С1 ≈ {fmt(c1)} ₽, С2 ≈ {fmt(c2)} ₽, С3 ≈ {fmt(c3)} ₽ (сумма средних ходов).\n")
 
     # --- разовые затраты ---
     w("\n## Разовые затраты: индексация руководств и OCR\n")
