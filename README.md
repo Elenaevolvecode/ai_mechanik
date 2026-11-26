@@ -52,6 +52,10 @@ cp .env.example .env               # Windows: copy .env.example .env — и вп
 
 Режим разработки фронта с горячей перезагрузкой: `cd frontend && npm run dev`, затем откройте http://127.0.0.1:5173. Запросы `/api` проксируются на порт 8000.
 
+## Стенд в интернете
+
+Docker-образ (`Dockerfile`) и `deploy/docker-compose.yml`: приложение, заглушки заказчика и Caddy с автоматическим HTTPS (адрес вида `https://<IP>.sslip.io`, HTTPS нужен для голосового ввода). PDF руководств скачиваются на сервер из приватного репозитория, индекс строится на сервере — в образ и репозиторий не попадают. Установка на чистый Ubuntu одной командой — `deploy/install.sh`, обновление — `deploy/update.sh`. Пошагово для Timeweb Cloud и Yandex Cloud — [docs/ДЕПЛОЙ.md](docs/ДЕПЛОЙ.md).
+
 ## Проверка
 
 ```bash
