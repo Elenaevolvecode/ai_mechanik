@@ -61,7 +61,7 @@ def test_c1_anomaly_explain_and_ticket():
     assert [t["name"] for t in r1["message"]["tools"]] == ["get_diagnosis", "search_manual"]
     assert r1["message"]["diagnosis"]["assessment"]["decision"] == "repair"
     assert "page:yamz236_" in r1["message"]["text"]
-    assert r1["tokens_in"] == 300 and r1["tokens_out"] == 60
+    assert r1["tokens_in"] >= 300 and r1["tokens_out"] == 60  # + токены эмбеддингов запроса, если есть ключ
 
     conv = Conversation.load(conv.id)  # состояние переживает перезагрузку
     r2 = agent.run_turn(conv, "Создай заявку")
@@ -110,3 +110,23 @@ def test_llm_error_does_not_crash():
     conv = Conversation.create("P456AT178", "S-0001")
     r = agent.run_turn(conv, "Привет")
     assert "Ошибка" in r["message"]["text"]
+
+
+def test_reopen_same_check_served_from_cache():
+    calls = {"n": 0}
+
+    def script(messages):
+        calls["n"] += 1
+        last = messages[-1]
+        if last["role"] == "user":
+            return _call("get_diagnosis")
+        return {"role": "assistant", "content": "Значимых отклонений нет."}
+
+    agent.set_llm(ScriptedLLM(script))
+    c1 = Conversation.create("P456AT178", "S-0002")
+    agent.run_turn(c1, "Получить результат диагностики")
+    n_after_first = calls["n"]
+    c2 = Conversation.create("P456AT178", "S-0002")
+    r = agent.run_turn(c2, "Получить результат диагностики")
+    assert calls["n"] == n_after_first and r["message"].get("cached") and r["tokens_in"] == 0
+    assert Conversation.load(c2.id).assessment["decision"] == "normal"

@@ -62,6 +62,15 @@ CREATE TABLE IF NOT EXISTS agent_log (
     tokens_out INTEGER,
     data_json TEXT
 );
+CREATE TABLE IF NOT EXISTS answer_cache (
+    vehicle_id TEXT NOT NULL,
+    session_id TEXT NOT NULL,
+    cache_key TEXT NOT NULL,         -- модель + версия промпта: при их смене кэш не используется
+    created_at TEXT NOT NULL,
+    item_json TEXT NOT NULL,
+    state_json TEXT NOT NULL,
+    PRIMARY KEY (vehicle_id, session_id, cache_key)
+);
 CREATE INDEX IF NOT EXISTS ix_diag_vehicle ON diagnoses(vehicle_id);
 CREATE INDEX IF NOT EXISTS ix_tickets_vehicle ON tickets(vehicle_id);
 CREATE INDEX IF NOT EXISTS ix_log_conv ON agent_log(conversation_id);

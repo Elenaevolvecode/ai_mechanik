@@ -4,7 +4,7 @@ import re
 import time
 import uuid
 
-from . import yandex
+from . import db, yandex
 from .agent_log import log_step
 from .card import build_card
 from .config import settings
@@ -65,6 +65,8 @@ class YandexLLM:
 
     def chat(self, messages: list[dict], tools: list[dict]) -> tuple[dict, dict]:
         extra = {"temperature": settings.llm_temperature} if settings.llm_temperature is not None else {}
+        if settings.llm_reasoning_effort:
+            extra["reasoning_effort"] = settings.llm_reasoning_effort
         resp = self.client.chat.completions.create(model=self.model, messages=messages, tools=tools,
                                                    tool_choice="auto", **extra)
         msg = resp.choices[0].message
@@ -75,7 +77,7 @@ class YandexLLM:
                                  for tc in msg.tool_calls]
         u = resp.usage
         usage = {"tokens_in": getattr(u, "prompt_tokens", None), "tokens_out": getattr(u, "completion_tokens", None),
-                 "model": resp.model or self.model}
+                 "cached": yandex.cached_tokens(u), "model": self.model}
         return out, usage
 
 
@@ -112,10 +114,57 @@ def _ensure_language(conv: Conversation, turn_id: str, user_text: str, reply: st
 
 def system_messages(conv: Conversation) -> list[dict]:
     v = conv.vehicle
-    return [{"role": "system", "content": SYSTEM_STATIC}, {"role": "system", "content": SYSTEM_DYNAMIC.format(
+    # одно системное сообщение (шаблон Qwen не принимает второе), статичная часть первой — для кэша префикса
+    return [{"role": "system", "content": SYSTEM_STATIC + "\n" + SYSTEM_DYNAMIC.format(
         vehicle_id=v["vehicle_id"], make=v["make"], model=v.get("model") or "", vehicle_type=v["vehicle_type"],
         engine_model=v["engine_model"], fuel=v["fuel"], session_id=conv.session_id,
         manuals="; ".join(m.designation for m in manuals_for_engine(v["engine_model"])))}]
+
+
+_FIRST_TURN = re.compile(r"^\s*получить результат диагностики\s*$", re.IGNORECASE)
+
+
+def _cache_key() -> str:
+    import hashlib
+    raw = "|".join([yandex.chat_model_uri(), settings.llm_reasoning_effort, SYSTEM_STATIC, SYSTEM_DYNAMIC])
+    return hashlib.sha1(raw.encode()).hexdigest()[:16]
+
+
+def _cacheable(conv: Conversation, user_text: str) -> bool:
+    return settings.answer_cache and not conv.messages and bool(_FIRST_TURN.match(user_text)) and \
+        (not conv.lang or conv.lang == "ru")
+
+
+def _from_cache(conv: Conversation, turn_id: str, user_text: str) -> dict | None:
+    """Повторное открытие той же проверки: ответ из БД без вызова модели."""
+    rows = db.query("SELECT item_json, state_json FROM answer_cache WHERE vehicle_id = ? AND session_id = ? AND cache_key = ?",
+                    (conv.vehicle_id, conv.session_id, _cache_key()))
+    if not rows:
+        return None
+    item, state = json.loads(rows[0]["item_json"]), json.loads(rows[0]["state_json"])
+    conv.messages, conv.diagnosis, conv.assessment = state["messages"], state["diagnosis"], state["assessment"]
+    conv.seen_pages = state["seen_pages"]
+    conv.ui.append({"role": "user", "text": user_text})
+    item["cached"] = True
+    conv.ui.append(item)
+    conv.save()
+    d, a = conv.diagnosis or {}, conv.assessment or {}
+    db.execute("INSERT INTO diagnoses(created_at, conversation_id, vehicle_id, session_id, status, anomaly_type, anomaly_score, "
+               "confidence, signal_quality, decision, urgency, raw_json) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+               (db.now(), conv.id, conv.vehicle_id, conv.session_id, d.get("status"), d.get("anomaly_type"),
+                d.get("anomaly_score"), d.get("confidence"), d.get("signal_quality"), a.get("decision"), a.get("urgency"),
+                db.dumps({**d, "from_cache": True})))
+    log_step(conv.id, turn_id, "cache_hit", "answer_cache", tokens_in=0, tokens_out=0, text=user_text)
+    return {"turn_id": turn_id, "message": item, "tokens_in": 0, "tokens_out": 0}
+
+
+def _to_cache(conv: Conversation, item: dict):
+    if item.get("drafts") or item.get("ticket_refusal") or not item.get("diagnosis") or item["text"].startswith("⚠️"):
+        return
+    state = {"messages": conv.messages, "diagnosis": conv.diagnosis, "assessment": conv.assessment,
+             "seen_pages": conv.seen_pages}
+    db.execute("INSERT OR REPLACE INTO answer_cache(vehicle_id, session_id, cache_key, created_at, item_json, state_json) "
+               "VALUES (?,?,?,?,?,?)", (conv.vehicle_id, conv.session_id, _cache_key(), db.now(), db.dumps(item), db.dumps(state)))
 
 
 def run_turn(conv: Conversation, user_text: str, lang: str | None = None) -> dict:
@@ -123,10 +172,17 @@ def run_turn(conv: Conversation, user_text: str, lang: str | None = None) -> dic
     turn_id = "T-" + uuid.uuid4().hex[:8]
     if lang:
         conv.lang = lang if lang in LANGS else None
+    cacheable = _cacheable(conv, user_text)
+    if cacheable:
+        cached = _from_cache(conv, turn_id, user_text)
+        if cached:
+            return cached
     conv.messages.append({"role": "user", "content": user_text})
     conv.ui.append({"role": "user", "text": user_text})
     log_step(conv.id, turn_id, "user", text=user_text, vehicle_id=conv.vehicle_id, session_id=conv.session_id)
 
+    sink: list = []
+    sink_token = yandex.USAGE_SINK.set(sink)
     tools_used, drafts, diagnosis_changed = [], [], False
     reply_ru = None  # русский оригинал, если ответ переведён на язык механика
     refusal = None   # отказ в заявке с текстом рекомендации на дефектовку
@@ -144,7 +200,7 @@ def run_turn(conv: Conversation, user_text: str, lang: str | None = None) -> dic
             tokens_in += usage.get("tokens_in") or 0
             tokens_out += usage.get("tokens_out") or 0
             log_step(conv.id, turn_id, "llm", usage.get("model"), dt, usage.get("tokens_in"), usage.get("tokens_out"),
-                     step=step, content=msg.get("content"), tool_calls=msg.get("tool_calls"))
+                     step=step, cached=usage.get("cached", 0), content=msg.get("content"), tool_calls=msg.get("tool_calls"))
             if not msg.get("tool_calls"):
                 parsed, rest = parse_text_tool_calls(msg.get("content") or "")
                 if parsed:  # YandexGPT иногда пишет вызов инструмента текстом
@@ -208,6 +264,11 @@ def run_turn(conv: Conversation, user_text: str, lang: str | None = None) -> dic
         reply = "⚠️ Ошибка при обращении к модели. Попробуйте ещё раз."
         log_step(conv.id, turn_id, "error", type(e).__name__, error=str(e))
 
+    yandex.USAGE_SINK.reset(sink_token)
+    for u in sink:  # эмбеддинги запроса и перевод — тоже расходы сценария
+        log_step(conv.id, turn_id, u["kind"], u["model"], None, u["tokens_in"], u["tokens_out"], cached=u["cached"])
+        tokens_in += u["tokens_in"]
+        tokens_out += u["tokens_out"]
     compact_history(conv, turn_start)
     item = {"role": "assistant", "text": reply, "tools": tools_used}
     if refusal:
@@ -223,6 +284,8 @@ def run_turn(conv: Conversation, user_text: str, lang: str | None = None) -> dic
             item["card"]["translation"] = reply
     conv.ui.append(item)
     conv.save()
+    if cacheable:
+        _to_cache(conv, item)
     log_step(conv.id, turn_id, "answer", tokens_in=tokens_in, tokens_out=tokens_out, text=reply,
              tools=[t["name"] for t in tools_used])
     return {"turn_id": turn_id, "message": item, "tokens_in": tokens_in, "tokens_out": tokens_out}

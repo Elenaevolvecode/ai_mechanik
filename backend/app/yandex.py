@@ -4,6 +4,7 @@
 разворачиваются в URI: yandexgpt-5.1 → gpt://<каталог>/yandexgpt-5.1/latest,
 text-search-doc/latest → emb://<каталог>/text-search-doc/latest.
 """
+import contextvars
 import logging
 import time
 from typing import Callable
@@ -11,6 +12,24 @@ from typing import Callable
 from .config import settings
 
 log = logging.getLogger(__name__)
+
+# Сюда складываются расходы вспомогательных вызовов (эмбеддинги запроса, перевод) в рамках хода агента
+USAGE_SINK: contextvars.ContextVar[list | None] = contextvars.ContextVar("usage_sink", default=None)
+
+
+def record_usage(kind: str, model: str, usage) -> None:
+    sink = USAGE_SINK.get()
+    if sink is None or usage is None:
+        return
+    details = getattr(usage, "prompt_tokens_details", None)
+    cached = (details.get("cached_tokens") if isinstance(details, dict) else getattr(details, "cached_tokens", 0)) or 0
+    sink.append({"kind": kind, "model": model, "tokens_in": getattr(usage, "prompt_tokens", 0) or 0,
+                 "tokens_out": getattr(usage, "completion_tokens", 0) or 0, "cached": cached})
+
+
+def cached_tokens(usage) -> int:
+    details = getattr(usage, "prompt_tokens_details", None)
+    return (details.get("cached_tokens") if isinstance(details, dict) else getattr(details, "cached_tokens", 0)) or 0
 
 
 def missing_settings() -> list[str]:
@@ -55,7 +74,9 @@ def client():
 
 
 def embed(texts: list[str], kind: str = "doc") -> list[list[float]]:
-    resp = client().embeddings.create(model=embed_model_name(kind), input=texts, encoding_format="float")
+    model = embed_model_name(kind)
+    resp = client().embeddings.create(model=model, input=texts, encoding_format="float")
+    record_usage("embed", model, resp.usage)
     return [d.embedding for d in resp.data]
 
 
@@ -91,19 +112,22 @@ def embed_many(texts: list[str], kind: str = "doc", workers: int | None = None,
 
 def translate_to_russian(text: str) -> str:
     """Перевод поискового запроса на русский (руководства только на русском)."""
+    model = translate_model_uri()
     resp = client().chat.completions.create(
-        model=chat_model_uri(), temperature=0,
+        model=model, temperature=0,
         messages=[{"role": "system", "content": "Переведи запрос механика на русский язык техническими словами, как в "
                                                   "руководстве по ремонту двигателя. Верни только перевод, без пояснений."},
                   {"role": "user", "content": text}])
+    record_usage("translate_query", model, resp.usage)
     return (resp.choices[0].message.content or text).strip().strip('"«»')
 
 
 def translate_reply(reply: str, question: str, lang_name: str | None = None) -> str:
     """Перевод готового ответа агента на язык механика с сохранением разметки, ссылок и цитат."""
     target = lang_name or "язык этого вопроса механика"
+    model = translate_model_uri()
     resp = client().chat.completions.create(
-        model=translate_model_uri(), temperature=0,
+        model=model, temperature=0,
         messages=[{"role": "system", "content": (
             f"Переведи ответ помощника механика на {target}. Вопрос механика: «{question}».\n"
             "Правила: сохрани markdown; ссылки вида [документ, стр. N](page:...) оставь БЕЗ изменений; заголовки "
@@ -112,4 +136,5 @@ def translate_reply(reply: str, question: str, lang_name: str | None = None) -> 
             "сведений, которых нет в ответе. Технические термины переводи точно (коробка передач, сцепление, "
             "форсунка), если точного слова нет — оставь русский термин. Верни только перевод.")},
                   {"role": "user", "content": reply}])
+    record_usage("translate_reply", model, resp.usage)
     return (resp.choices[0].message.content or reply).strip()
