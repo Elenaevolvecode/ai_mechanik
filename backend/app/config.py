@@ -55,7 +55,7 @@ class Settings:
     high_urgency_score: float = float(os.getenv("HIGH_URGENCY_SCORE", "0.8"))
     low_urgency_score: float = float(os.getenv("LOW_URGENCY_SCORE", "0.6"))
     max_agent_steps: int = int(os.getenv("MAX_AGENT_STEPS", "8"))
-    max_searches_per_turn: int = int(os.getenv("MAX_SEARCHES_PER_TURN", "2"))
+    max_searches_per_turn: int = int(os.getenv("MAX_SEARCHES_PER_TURN", "4"))  # запросов: 2 вызова по 2 (повтор с переформулировкой)
     search_top_k: int = int(os.getenv("SEARCH_TOP_K", "4"))
     fragment_chars: int = int(os.getenv("FRAGMENT_CHARS", "700"))
     search_max_pages: int = int(os.getenv("SEARCH_MAX_PAGES", "6"))   # страниц на вызов поиска (по 1–2 запросам)
