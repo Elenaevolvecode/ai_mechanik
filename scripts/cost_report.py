@@ -84,7 +84,10 @@ def main():
     ap.add_argument("--log", action="append", required=True, help="журнал шагов агента (JSON Lines)")
     ap.add_argument("--measure-index", action="store_true", help="замерить токены индексации на выборке (≈25 запросов)")
     ap.add_argument("--index-tokens", type=int, help="уже замеренные токены индексации (без вызовов API)")
-    ap.add_argument("--questions", type=float, default=2.5, help="вопросов механика на проверку")
+    ap.add_argument("--questions", type=float, default=5, help="вопросов механика на проверку (основное допущение)")
+    ap.add_argument("--sensitivity", default="2.5,10", help="варианты числа вопросов для чувствительности")
+    ap.add_argument("--server-rub", type=float, default=1500, help="сервер стенда, ₽ в месяц (docs/ДЕПЛОЙ.md: 1000–1500)")
+    ap.add_argument("--server-rub-min", type=float, default=1000, help="нижняя граница цены сервера, ₽ в месяц")
     ap.add_argument("--baseline-log", help="журнал до оптимизации — для колонки «до»")
     ap.add_argument("--out")
     args = ap.parse_args()
@@ -192,6 +195,7 @@ def main():
     ocr_in = sum(o.get("tokens_in", 0) for o in ocr_ok)
     ocr_out = sum(o.get("tokens_out", 0) for o in ocr_ok)
     ocr_rub = cost(settings.yandex_vision_model, ocr_in, ocr_out)
+    idx_rub = 0.0
     w("| Работа | Объём | Токены вход / выход | ₽ |")
     w("|---|---|---|---|")
     if args.measure_index or args.index_tokens:
@@ -234,13 +238,21 @@ def main():
     q_cost = avg(question_costs)
     t_cost = avg(ticket_costs)
     repair_share = mix["repair"] / total
-    per_check = diag_cost + args.questions * q_cost + repair_share * t_cost
     checks_month = 50 * 30 / 14
+
+    def per_check(q: float) -> float:
+        return diag_cost + q * q_cost + repair_share * t_cost
+
+    main_q = args.questions
+    variants = [float(x) for x in args.sensitivity.split(",") if x.strip()]
+    model_month = per_check(main_q) * checks_month
     w(f"\n## Пересчёт на парк (по прогону {Path(path).stem}, модель {model})\n")
     w("Допущения:\n")
     w("- 50 машин, проверка раз в две недели → " + fmt(checks_month, 1) + " проверок в месяц (30 дней / 14 × 50);")
-    w(f"- на проверку: получение диагностики + {fmt(args.questions, 1)} вопроса механика; заявка — при каждом уверенном "
-      f"отклонении (доля таких проверок в данных заказчика {fmt(repair_share * 100, 0)} %);")
+    w(f"- **основное допущение — {fmt(main_q, 0)} вопросов механика на проверку**: наш пользователь — механик с минимальной "
+      "квалификацией, он будет спрашивать больше, чем в примере заказчика (2–3 вопроса); варианты 2,5 и 10 вопросов — "
+      "в таблице чувствительности;")
+    w(f"- заявка — при каждом уверенном отклонении (доля таких проверок в данных заказчика {fmt(repair_share * 100, 0)} %);")
     w("- исходы проверок распределены как в vehicles.json: " + ", ".join(f"{k} {v}" for k, v in sorted(mix.items())) + f" из {total};")
     w("- стоимость каждого шага — среднее по нашим прогонам этого исхода (вопрос — среднее по вопросам из сценариев);")
     w("- повторное открытие той же проверки бесплатно (ответ из БД), сбой записи — один короткий вызов модели.\n")
@@ -249,9 +261,37 @@ def main():
     w(f"| Получение диагностики (средневзвешенно по исходам) | {fmt(diag_cost)} |")
     w(f"| Один вопрос механика (среднее) | {fmt(q_cost)} |")
     w(f"| Создание заявки (среднее) | {fmt(t_cost)} |")
-    w(f"| **Одна проверка** (диагностика + {fmt(args.questions, 1)} вопроса + заявка с долей {fmt(repair_share * 100, 0)} %) | **{fmt(per_check)}** |")
-    w(f"| **Парк в месяц** ({fmt(checks_month, 1)} проверок) | **{fmt(per_check * checks_month)}** |")
-    w(f"| **Парк в год** | **{fmt(per_check * checks_month * 12, 0)}** |")
+    w(f"| **Одна проверка** (диагностика + {fmt(main_q, 0)} вопросов + заявка с долей {fmt(repair_share * 100, 0)} %) | **{fmt(per_check(main_q))}** |")
+    w(f"| **Модель: парк в месяц** ({fmt(checks_month, 1)} проверок) | **{fmt(model_month)}** |")
+    w(f"| **Модель: парк в год** | **{fmt(model_month * 12, 0)}** |")
+
+    w("\n### Чувствительность к числу вопросов механика\n")
+    w("| Вопросов на проверку | ₽ за проверку | Модель, ₽ в месяц | Модель, ₽ в год |")
+    w("|---|---|---|---|")
+    for q in sorted(set(variants + [main_q])):
+        label = f"{fmt(q, 1 if q % 1 else 0)}" + (" — основное допущение" if q == main_q else
+                                                  " — пример заказчика (2–3)" if 2 <= q <= 3 else "")
+        w(f"| {label} | {fmt(per_check(q))} | {fmt(per_check(q) * checks_month)} | {fmt(per_check(q) * checks_month * 12, 0)} |")
+
+    w("\n## Полная стоимость владения в месяц\n")
+    w(f"Сервер стенда — ВМ из `docs/ДЕПЛОЙ.md` (2 vCPU, 4 ГБ RAM, 40 ГБ NVMe; Timeweb Cloud, около "
+      f"{fmt(args.server_rub_min, 0)}–{fmt(args.server_rub, 0)} ₽ в месяц); в расчёте — верхняя граница. На сервере работают "
+      "приложение, заглушки, Caddy, индекс и SQLite; модели — по API Yandex AI Studio.\n")
+    w("| Статья | ₽ в месяц |")
+    w("|---|---|")
+    w(f"| Модель (Yandex AI Studio), {fmt(main_q, 0)} вопросов на проверку | {fmt(model_month)} |")
+    w(f"| Сервер стенда (ВМ) | {fmt(args.server_rub, 0)} |")
+    w(f"| **Итого в месяц** | **{fmt(model_month + args.server_rub)}** |")
+    w(f"| Итого в месяц при ВМ за {fmt(args.server_rub_min, 0)} ₽ | {fmt(model_month + args.server_rub_min)} |")
+    w(f"| **Итого в год** | **{fmt((model_month + args.server_rub) * 12, 0)}** |")
+    one_time = idx_rub + ocr_rub
+    w(f"\nРазово (не входит в месяц): индексация руководств и OCR — {fmt(one_time)} ₽ (повторяются только при смене руководств "
+      "или модели эмбеддингов).\n")
+    w("| Вопросов на проверку | Модель, ₽ в месяц | Сервер, ₽ в месяц | Итого, ₽ в месяц |")
+    w("|---|---|---|---|")
+    for q in sorted(set(variants + [main_q])):
+        m = per_check(q) * checks_month
+        w(f"| {fmt(q, 1 if q % 1 else 0)} | {fmt(m)} | {fmt(args.server_rub, 0)} | {fmt(m + args.server_rub)} |")
     text = "\n".join(out) + "\n"
     if args.out:
         Path(args.out).write_text(text, encoding="utf-8")
