@@ -7,15 +7,18 @@
   только после подтверждения механиком (submit_draft).
 """
 import json
+import logging
 import re
 import uuid
 
-from . import db, fleet, services
+from . import db, fleet, services, yandex
 from .agent_log import log_step
 from .history import vehicle_history
 from .manuals import BY_DESIGNATION, BY_ID, manuals_for_engine
 from .policy import assess
 from .rag import get_index
+
+log = logging.getLogger(__name__)
 
 TOOL_SCHEMAS = [
     {"type": "function", "function": {
@@ -81,6 +84,7 @@ class Conversation:
         self.assessment: dict | None = s.get("assessment")
         self.seen_pages: list[list] = s.get("seen_pages", [])   # [[designation, page], ...]
         self.ui: list[dict] = s.get("ui", [])                     # что показываем в чате
+        self.lang: str | None = s.get("lang")                     # язык механика (голосовой ввод)
 
     @property
     def vehicle(self) -> dict:
@@ -103,7 +107,7 @@ class Conversation:
 
     def state(self) -> dict:
         return {"messages": self.messages, "diagnosis": self.diagnosis, "assessment": self.assessment,
-                "seen_pages": self.seen_pages, "ui": self.ui}
+                "seen_pages": self.seen_pages, "ui": self.ui, "lang": self.lang}
 
     def save(self):
         db.execute("UPDATE conversations SET state_json = ?, updated_at = ? WHERE conversation_id = ?",
@@ -136,18 +140,37 @@ def get_diagnosis(conv: Conversation) -> dict:
     return out
 
 
+_NON_RU_CYR = set("ўқғҳӣҷӯөүңәіұһ")  # узбекская, таджикская, киргизская, казахская кириллица
+
+
+def needs_translation(query: str) -> bool:
+    """Запрос не на русском: мало кириллицы или есть буквы других кириллических алфавитов."""
+    letters = [c for c in query.lower() if c.isalpha()]
+    if not letters:
+        return False
+    cyr = sum(1 for c in letters if "а" <= c <= "я" or c == "ё" or c in _NON_RU_CYR)
+    return cyr / len(letters) < 0.6 or any(c in _NON_RU_CYR for c in letters)
+
+
 def search_manual(conv: Conversation, query: str) -> dict:
     engine = conv.vehicle["engine_model"]
+    original = query
+    if needs_translation(query):  # руководства на русском: сначала переводим запрос
+        try:
+            query = yandex.translate_to_russian(query)
+        except Exception as e:  # без перевода ищем как есть
+            log.warning("Перевод запроса не удался: %s", e)
     results = get_index().search(query, engine, k=6)
     for r in results:
         key = [r["manual"], r["pdf_page"]]
         if key not in conv.seen_pages:
             conv.seen_pages.append(key)
     docs = [m.designation for m in manuals_for_engine(engine)]
+    tr = {"query_original": original, "query_ru": query} if query != original else {}
     if not results:
-        return {"engine_model": engine, "manuals": docs, "results": [],
+        return {**tr, "engine_model": engine, "manuals": docs, "results": [],
                 "note": f"В руководствах на {engine} ничего не найдено по этому запросу."}
-    return {"engine_model": engine, "manuals": docs,
+    return {**tr, "engine_model": engine, "manuals": docs,
             "results": [{k: r[k] for k in ("manual", "pdf_page", "cite", "text")} for r in results],
             "note": "Цифры и процедуры бери только из этих фрагментов. Если ответа в них нет — так и скажи."}
 

@@ -26,6 +26,7 @@ class StartRequest(BaseModel):
 
 class MessageRequest(BaseModel):
     text: str = Field(min_length=1, max_length=4000)
+    lang: str | None = Field(default=None, max_length=5)  # язык механика (ru, uz, tg, ky, kk, en)
 
 
 @app.get("/api/health")
@@ -117,7 +118,7 @@ def get_conversation(conversation_id: str):
 @app.post("/api/conversations/{conversation_id}/messages")
 def post_message(conversation_id: str, req: MessageRequest):
     conv = _conv(conversation_id)
-    return run_turn(conv, req.text.strip())
+    return run_turn(conv, req.text.strip(), req.lang)
 
 
 @app.post("/api/drafts/{draft_id}/confirm")

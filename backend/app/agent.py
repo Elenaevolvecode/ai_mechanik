@@ -9,11 +9,12 @@ from .agent_log import log_step
 from .card import build_card
 from .config import settings
 from .manuals import manuals_for_engine
-from .tools import TOOL_SCHEMAS, Conversation, run_tool
+from .tools import TOOL_SCHEMAS, Conversation, needs_translation, run_tool
 
 SYSTEM_TEMPLATE = """Ты — «Цифровой механик», помощник механика на посту ТО автопарка.
 Механик — человек с минимальной квалификацией, руки часто в масле, иногда русский для него не родной.
-Пиши коротко, простыми словами, по шагам. Отвечай на языке вопроса механика (по умолчанию — по-русски).
+Пиши коротко, простыми словами, по шагам. Отвечай ВСЕГДА по-русски, даже если вопрос на другом языке:
+перевод ответа на язык механика система делает сама. Запросы в search_manual — тоже по-русски.
 
 Выбранная машина: {vehicle_id}, {make} {model}, {vehicle_type}. Двигатель: {engine_model} ({fuel}).
 Выбранная проверка: {session_id}.
@@ -70,6 +71,9 @@ SYSTEM_TEMPLATE = """Ты — «Цифровой механик», помощн�
 """
 
 
+LANGS = {"ru": "русский", "uz": "узбекский", "tg": "таджикский", "ky": "киргизский", "kk": "казахский", "en": "английский"}
+
+
 class LLMError(Exception):
     pass
 
@@ -116,22 +120,41 @@ def set_llm(llm):
     _llm = llm
 
 
+def _ensure_language(conv: Conversation, turn_id: str, user_text: str, reply: str) -> str:
+    """Вопрос не на русском, а ответ по-русски — переводим ответ на язык механика (ссылки и цитаты сохраняются)."""
+    want_other = (conv.lang and conv.lang != "ru") or needs_translation(user_text)
+    if not want_other or not reply or needs_translation(reply):
+        return reply
+    try:
+        t0 = time.monotonic()
+        out = yandex.translate_reply(reply, user_text, LANGS.get(conv.lang) if conv.lang and conv.lang != "ru" else None)
+        log_step(conv.id, turn_id, "fix", "translate_reply", int((time.monotonic() - t0) * 1000))
+        return out
+    except Exception as e:
+        log_step(conv.id, turn_id, "error", "translate_reply", error=str(e))
+        return reply
+
+
 def system_prompt(conv: Conversation) -> str:
     v = conv.vehicle
     return SYSTEM_TEMPLATE.format(
         vehicle_id=v["vehicle_id"], make=v["make"], model=v.get("model") or "", vehicle_type=v["vehicle_type"],
         engine_model=v["engine_model"], fuel=v["fuel"], session_id=conv.session_id,
-        manuals="; ".join(m.designation for m in manuals_for_engine(v["engine_model"])))
+        manuals="; ".join(m.designation for m in manuals_for_engine(v["engine_model"])),
+        )
 
 
-def run_turn(conv: Conversation, user_text: str) -> dict:
+def run_turn(conv: Conversation, user_text: str, lang: str | None = None) -> dict:
     """Один ход диалога: сообщение механика → (вызовы инструментов) → ответ."""
     turn_id = "T-" + uuid.uuid4().hex[:8]
+    if lang:
+        conv.lang = lang if lang in LANGS else None
     conv.messages.append({"role": "user", "content": user_text})
     conv.ui.append({"role": "user", "text": user_text})
     log_step(conv.id, turn_id, "user", text=user_text, vehicle_id=conv.vehicle_id, session_id=conv.session_id)
 
     tools_used, drafts, diagnosis_changed = [], [], False
+    reply_ru = None  # русский оригинал, если ответ переведён на язык механика
     tokens_in = tokens_out = 0
     reply = None
     nudged = False
@@ -182,12 +205,16 @@ def run_turn(conv: Conversation, user_text: str) -> dict:
                                       "content": json.dumps(result, ensure_ascii=False, default=str)})
         if reply is not None:
             reply = _clean_reply(reply)
-            reply, removed = drop_unseen_cites(conv, reply)
+            reply, removed = drop_unseen_cites(conv, reply)       # проверки — по русскому оригиналу
             if removed:
                 log_step(conv.id, turn_id, "fix", "removed_cites", removed=removed)
             unverified = check_quotes(conv, reply)
             if unverified:
                 log_step(conv.id, turn_id, "quote_check", unverified=unverified)
+            translated = _ensure_language(conv, turn_id, user_text, reply)
+            if translated != reply:
+                reply_ru = reply
+                reply, _ = drop_unseen_cites(conv, translated)    # перевод не должен добавить чужих ссылок
         if reply is None:
             reply = "Не удалось завершить ответ за отведённое число шагов. Переформулируйте вопрос."
     except LLMError as e:
@@ -198,11 +225,15 @@ def run_turn(conv: Conversation, user_text: str) -> dict:
         log_step(conv.id, turn_id, "error", type(e).__name__, error=str(e))
 
     item = {"role": "assistant", "text": reply, "tools": tools_used}
+    if reply_ru:
+        item["text_ru"] = reply_ru
     if drafts:
         item["drafts"] = drafts
     if diagnosis_changed:
         item["diagnosis"] = {"result": conv.diagnosis, "assessment": conv.assessment}
-        item["card"] = build_card(reply, conv.diagnosis, conv.assessment)
+        item["card"] = build_card(reply_ru or reply, conv.diagnosis, conv.assessment)  # карточка из русского оригинала
+        if reply_ru:
+            item["card"]["translation"] = reply
     conv.ui.append(item)
     conv.save()
     log_step(conv.id, turn_id, "answer", tokens_in=tokens_in, tokens_out=tokens_out, text=reply,
@@ -332,7 +363,8 @@ def _summary(name: str, result: dict) -> str:
         d = result["diagnosis"]
         return f"{d['status']} {d.get('anomaly_type') or ''} → {result['assessment']['decision']}".strip()
     if name == "search_manual":
-        return ", ".join(f"стр. {r['pdf_page']}" for r in result.get("results", [])) or "ничего не найдено"
+        pages = ", ".join(f"стр. {r['pdf_page']}" for r in result.get("results", [])) or "ничего не найдено"
+        return (f"перевод: «{result['query_ru']}» → " if result.get("query_ru") else "") + pages
     if name == "create_ticket":
         return "черновик заявки" if result.get("draft_id") else "отказ: " + "; ".join(result.get("errors", []))
     if name == "get_vehicle_history":

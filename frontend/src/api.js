@@ -14,7 +14,7 @@ export const api = {
   config: () => request('GET', '/api/config'),
   start: (vehicle_id, session_id) => request('POST', '/api/conversations', { vehicle_id, session_id }),
   conversation: (id) => request('GET', `/api/conversations/${id}`),
-  send: (id, text) => request('POST', `/api/conversations/${id}/messages`, { text }),
+  send: (id, text, lang) => request('POST', `/api/conversations/${id}/messages`, { text, lang }),
   confirm: (draftId) => request('POST', `/api/drafts/${draftId}/confirm`),
   cancel: (draftId) => request('POST', `/api/drafts/${draftId}/cancel`),
 }

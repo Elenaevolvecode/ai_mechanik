@@ -3,16 +3,21 @@ import ReactMarkdown from 'react-markdown'
 import { api } from './api.js'
 import VerdictCard, { StatusStrip } from './VerdictCard.jsx'
 import PageViewer from './PageViewer.jsx'
+import { canListen, canSpeak, listen, speak, stopSpeaking } from './voice.js'
 import DraftCard from './DraftCard.jsx'
 
 const QUICK = ['Можно ли своим ходом перегнать машину на базу?', 'Почему это опасно?', 'Создать заявку']
 
-export default function Chat({ conv, config }) {
+export default function Chat({ conv, config, lang }) {
   const [messages, setMessages] = useState(conv.messages || [])
   const [diagnosis, setDiagnosis] = useState(conv.diagnosis || null)
   const [text, setText] = useState('')
   const [busy, setBusy] = useState(false)
   const [page, setPage] = useState(null) // {manualId, page, title}
+  const [listening, setListening] = useState(false)
+  const [speaking, setSpeaking] = useState(null)
+  const [showRu, setShowRu] = useState({})
+  const stopRef = useRef(null)
   const bottom = useRef(null)
   const started = useRef(false)
 
@@ -41,13 +46,41 @@ export default function Chat({ conv, config }) {
     setMessages((m) => [...m, { role: 'user', text: msg }])
     setBusy(true)
     try {
-      const r = await api.send(conv.conversation_id, msg)
+      const r = await api.send(conv.conversation_id, msg, lang)
       setMessages((m) => [...m, r.message])
       if (r.message.diagnosis) setDiagnosis(r.message.diagnosis)
     } catch (e) {
       setMessages((m) => [...m, { role: 'assistant', text: `⚠️ ${e.message}` }])
     }
     setBusy(false)
+  }
+
+  const mic = () => {
+    if (!canListen) {
+      alert('Голосовой ввод не поддерживается этим браузером. Нужен Chrome (Android) или Safari (iPhone) и адрес https://')
+      return
+    }
+    if (listening) { stopRef.current?.(); return }
+    stopSpeaking()
+    setListening(true)
+    stopRef.current = listen(lang, {
+      onInterim: (t) => setText(t),
+      onFinal: (t) => { setText(''); send(t) },
+      onEnd: () => setListening(false),
+      onError: (e) => {
+        setListening(false)
+        if (e === 'not-allowed') alert('Разрешите доступ к микрофону в настройках браузера')
+        else if (e === 'language-not-supported') alert('Этот язык не поддерживается распознаванием речи в вашем браузере')
+      },
+    })
+  }
+
+  const say = (i, m) => {
+    if (speaking === i) { stopSpeaking(); setSpeaking(null); return }
+    const sec = m.card?.sections
+    const text = m.card?.translation || (sec ? [sec.what, sec.risk, sec.todo].filter(Boolean).join('\n\n') || m.text : m.text)
+    setSpeaking(i)
+    speak(text, m.card?.translation || m.text_ru ? lang : 'ru', () => setSpeaking(null))
   }
 
   const onTicket = (ticketId) => setMessages((m) => [...m, { role: 'system', text: `✅ Заявка ${ticketId} создана` }])
@@ -85,8 +118,14 @@ export default function Chat({ conv, config }) {
                 {m.diagnosis ? (
                   <VerdictCard card={m.card} diagnosis={m.diagnosis} links={links} onOpenPage={setPage} />
                 ) : (
-                  <ReactMarkdown urlTransform={(u) => u} components={links}>{m.text}</ReactMarkdown>
+                  <ReactMarkdown urlTransform={(u) => u} components={links}>{showRu[i] && m.text_ru ? m.text_ru : m.text}</ReactMarkdown>
                 )}
+                <div className="msg-actions">
+                  {canSpeak && <button onClick={() => say(i, m)}>{speaking === i ? '⏹ Стоп' : '🔊 Прочитать'}</button>}
+                  {m.text_ru && !m.diagnosis && (
+                    <button onClick={() => setShowRu({ ...showRu, [i]: !showRu[i] })}>{showRu[i] ? '🌐 Перевод' : '🇷🇺 Оригинал по-русски'}</button>
+                  )}
+                </div>
                 {m.drafts?.map((d) => (
                   <DraftCard key={d.draft_id} draft={d} onTicket={onTicket} onOpenPage={setPage} config={config} />
                 ))}
@@ -122,7 +161,9 @@ export default function Chat({ conv, config }) {
           <button className="big-btn" onClick={() => send('Получить результат диагностики')}>Получить результат диагностики</button>
         )}
         <form className="input-row" onSubmit={(e) => { e.preventDefault(); send() }}>
-          <input value={text} onChange={(e) => setText(e.target.value)} placeholder="Вопрос механика…" disabled={busy} />
+          <button type="button" className={'mic' + (listening ? ' on' : '')} onClick={mic} disabled={busy}
+            aria-label="Голосовой ввод">{listening ? '⏺' : '🎤'}</button>
+          <input value={text} onChange={(e) => setText(e.target.value)} placeholder={listening ? 'Говорите…' : 'Вопрос механика…'} disabled={busy} />
           <button type="submit" disabled={busy || !text.trim()}>➤</button>
         </form>
       </div>

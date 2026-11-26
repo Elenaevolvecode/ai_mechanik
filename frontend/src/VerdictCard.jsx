@@ -46,6 +46,9 @@ export default function VerdictCard({ card, diagnosis, links, onOpenPage }) {
       </div>
 
       <div className="verdict-body">
+        {card?.translation && (
+          <section className="vblock translation"><h4>🌐 Перевод</h4>{md(card.translation)}</section>
+        )}
         {card?.intro && <div className="vblock intro">{md(card.intro)}</div>}
         {BLOCKS.map(([k, icon, title]) => sec[k] && (
           <section key={k} className={'vblock ' + k}>

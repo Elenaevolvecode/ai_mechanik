@@ -31,6 +31,10 @@ def chat_model_uri() -> str:
     return _uri("gpt", settings.yandex_chat_model)
 
 
+def translate_model_uri() -> str:
+    return _uri("gpt", settings.yandex_translate_model) if settings.yandex_translate_model else chat_model_uri()
+
+
 def embed_model_name(kind: str) -> str:
     return _uri("emb", settings.yandex_embed_query_model if kind == "query" else settings.yandex_embed_doc_model)
 
@@ -79,3 +83,29 @@ def embed_many(texts: list[str], kind: str = "doc", workers: int | None = None,
             if progress and (done % 100 == 0 or done == len(texts)):
                 progress(done)
     return out  # type: ignore[return-value]
+
+
+def translate_to_russian(text: str) -> str:
+    """Перевод поискового запроса на русский (руководства только на русском)."""
+    resp = client().chat.completions.create(
+        model=chat_model_uri(), temperature=0,
+        messages=[{"role": "system", "content": "Переведи запрос механика на русский язык техническими словами, как в "
+                                                  "руководстве по ремонту двигателя. Верни только перевод, без пояснений."},
+                  {"role": "user", "content": text}])
+    return (resp.choices[0].message.content or text).strip().strip('"«»')
+
+
+def translate_reply(reply: str, question: str, lang_name: str | None = None) -> str:
+    """Перевод готового ответа агента на язык механика с сохранением разметки, ссылок и цитат."""
+    target = lang_name or "язык этого вопроса механика"
+    resp = client().chat.completions.create(
+        model=translate_model_uri(), temperature=0,
+        messages=[{"role": "system", "content": (
+            f"Переведи ответ помощника механика на {target}. Вопрос механика: «{question}».\n"
+            "Правила: сохрани markdown; ссылки вида [документ, стр. N](page:...) оставь БЕЗ изменений; заголовки "
+            "**Что случилось**, **Чем грозит**, **Что сделать**, **Возможный ремонт**, **Запчасти**, **Ограничения**, "
+            "**Вывод** оставь по-русски; цитаты в «…» переведи; числа и единицы не меняй; не добавляй разделов и "
+            "сведений, которых нет в ответе. Технические термины переводи точно (коробка передач, сцепление, "
+            "форсунка), если точного слова нет — оставь русский термин. Верни только перевод.")},
+                  {"role": "user", "content": reply}])
+    return (resp.choices[0].message.content or reply).strip()

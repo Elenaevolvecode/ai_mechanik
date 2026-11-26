@@ -156,3 +156,13 @@ button { font: inherit; cursor: pointer; }
 .trend-table { width: 100%; border-collapse: collapse; font-size: 14px; }
 .trend-table th, .trend-table td { text-align: left; padding: 4px 6px; border-bottom: 1px solid var(--border); }
 .trend-table tr.cur td { font-weight: 700; }
+
+/* --- голос и язык --- */
+.topbar-right { display: flex; align-items: center; gap: 10px; }
+.lang-select { background: #374151; color: #fff; border: 1px solid #4b5563; border-radius: 8px; padding: 6px 4px; font-size: 15px; }
+.input-row .mic { width: 56px; font-size: 24px; background: var(--card); border: 1px solid var(--accent); color: var(--accent); }
+.input-row .mic.on { background: var(--bad-b); color: #fff; border-color: var(--bad-b); animation: pulse 1s infinite; }
+@keyframes pulse { 50% { opacity: .6; } }
+.msg-actions { display: flex; gap: 8px; margin-top: 6px; flex-wrap: wrap; }
+.msg-actions button { min-height: 40px; padding: 6px 12px; border-radius: 10px; border: 1px solid var(--border); background: var(--card); color: var(--text); font-size: 14px; }
+.vblock.translation { background: var(--bg); margin: 8px -16px 0; padding: 10px 16px; }

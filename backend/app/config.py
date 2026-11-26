@@ -26,6 +26,8 @@ class Settings:
     yandex_base_url: str = os.getenv("YANDEX_BASE_URL", "https://ai.api.cloud.yandex.net/v1").rstrip("/")
     # Короткое имя (yandexgpt-5.1) разворачивается в gpt://<каталог>/yandexgpt-5.1; полный URI берётся как есть
     yandex_chat_model: str = os.getenv("YANDEX_CHAT_MODEL", "yandexgpt-5.1")
+    # Модель для перевода ответа на язык механика (по умолчанию — та же, что для агента)
+    yandex_translate_model: str = os.getenv("YANDEX_TRANSLATE_MODEL", "")
     yandex_embed_doc_model: str = os.getenv("YANDEX_EMBED_DOC_MODEL", "text-search-doc/latest")
     yandex_embed_query_model: str = os.getenv("YANDEX_EMBED_QUERY_MODEL", "text-search-query/latest")
     embed_workers: int = int(os.getenv("YANDEX_EMBED_WORKERS", "8"))

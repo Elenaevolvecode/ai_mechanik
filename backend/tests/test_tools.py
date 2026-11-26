@@ -102,3 +102,11 @@ def test_unseen_and_foreign_cites_are_removed():
     text = f"Норма {ok}. Ещё [{m}, стр. 999](page:{mid}/999) и [536.01.02 РК, стр. 10](page:yamz536_rk/10)."
     out, removed = drop_unseen_cites(c, text)
     assert ok in out and "999" not in out and "yamz536" not in out and len(removed) == 2
+
+
+def test_needs_translation():
+    from app.tools import needs_translation
+    assert not needs_translation("момент затяжки болтов крышек коренных подшипников")
+    assert needs_translation("Bu mashinani o'z yurishida bazaga haydash mumkinmi?")
+    assert needs_translation("Мошинро бо худаш ронда мешавад? ҷавоб диҳед")
+    assert needs_translation("How to check injector pressure?")
