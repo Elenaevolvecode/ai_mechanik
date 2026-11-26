@@ -11,6 +11,7 @@ from pydantic import BaseModel, Field
 from . import db, fleet, services, yandex
 from .agent import run_turn
 from .config import settings
+from .fleet_status import fleet_summary
 from .history import vehicle_history
 from .manuals import BY_ID, MANUALS, manual_path, manuals_for_engine
 from .tools import Conversation, ToolError, cancel_draft, submit_draft
@@ -76,6 +77,12 @@ def history(vehicle_id: str, session_id: str | None = None):
         return vehicle_history(vehicle_id, session_id)
     except KeyError:
         raise HTTPException(404, "Машина не найдена")
+
+
+@app.get("/api/fleet")
+def fleet_overview():
+    """B3: сводка по парку для главного механика."""
+    return fleet_summary()
 
 
 @app.post("/api/conversations")

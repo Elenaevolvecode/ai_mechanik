@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { api } from './api.js'
 import VehiclePicker from './VehiclePicker.jsx'
 import Chat from './Chat.jsx'
+import Dashboard from './Dashboard.jsx'
 import { LANGS } from './voice.js'
 
 export default function App() {
@@ -9,6 +10,7 @@ export default function App() {
   const [config, setConfig] = useState(null)
   const [error, setError] = useState('')
   const [conv, setConv] = useState(null) // {conversation_id, vehicle, session_id}
+  const [mode, setMode] = useState(() => (location.hash === '#chief' ? 'chief' : 'mechanic'))
   const [lang, setLang] = useState(() => { try { return localStorage.getItem('lang') || 'ru' } catch { return 'ru' } })
   const changeLang = (l) => { setLang(l); try { localStorage.setItem('lang', l) } catch { /* приватный режим */ } }
 
@@ -30,6 +32,15 @@ export default function App() {
     }
   }
 
+  const switchMode = (m) => {
+    setMode(m)
+    history.replaceState(null, '', m === 'chief' ? '#chief' : '#')
+  }
+  const openFromDashboard = (vehicleId, sessionId) => {
+    switchMode('mechanic')
+    start(vehicleId, sessionId, 'Получить результат диагностики')
+  }
+
   const reset = () => {
     sessionStorage.removeItem('conv')
     setConv(null)
@@ -38,16 +49,23 @@ export default function App() {
   return (
     <div className="app">
       <header className="topbar">
-        <span className="logo">🔧 Цифровой механик</span>
+        <button className="logo" onClick={() => switchMode(mode === 'chief' ? 'mechanic' : 'chief')}
+          title="Переключить режим">{mode === 'chief' ? '👷 Главный механик' : '🔧 Цифровой механик'}</button>
         <div className="topbar-right">
           <select className="lang-select" value={lang} onChange={(e) => changeLang(e.target.value)} aria-label="Язык">
             {LANGS.map((l) => <option key={l.code} value={l.code}>🌐 {l.label}</option>)}
           </select>
-          {conv && <button className="link-btn" onClick={reset}>Другая машина</button>}
+          {mode === 'mechanic' && conv && <button className="link-btn" onClick={reset}>Другая машина</button>}
         </div>
       </header>
       {error && <div className="alert">{error}</div>}
-      {conv ? (
+      <nav className="modes">
+        <button className={mode === 'mechanic' ? 'active' : ''} onClick={() => switchMode('mechanic')}>🔧 Механик</button>
+        <button className={mode === 'chief' ? 'active' : ''} onClick={() => switchMode('chief')}>👷 Главный механик</button>
+      </nav>
+      {mode === 'chief' ? (
+        <Dashboard onOpenChat={openFromDashboard} />
+      ) : conv ? (
         <Chat key={conv.conversation_id} conv={conv} config={config} lang={lang} />
       ) : (
         <VehiclePicker vehicles={vehicles} onStart={start} />
