@@ -337,7 +337,9 @@ def create_ticket(conv: Conversation, conclusion: str, operations: list, spare_p
                         if fixable else "Заявка не подготовлена. Коротко объясни механику причину; текст рекомендации на "
                                         "дефектовку показан механику отдельно, не переписывай его.")}
         if not fixable:
-            out["recommendation_text"] = recommendation_text(conv, errors)
+            status_errors = [e for e in errors if not e.startswith(("В руководстве на", "Пустой", "Нет работ"))]
+            out["errors"] = status_errors or errors  # причина в самой проверке важнее отсутствия ссылок
+            out["recommendation_text"] = recommendation_text(conv, out["errors"])
         return out
     draft_id = "D-" + uuid.uuid4().hex[:10]
     db.execute("INSERT INTO drafts(draft_id, created_at, conversation_id, vehicle_id, session_id, payload_json, "

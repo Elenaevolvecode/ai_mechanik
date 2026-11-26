@@ -274,6 +274,9 @@ def run_turn(conv: Conversation, user_text: str, lang: str | None = None) -> dic
     item = {"role": "assistant", "text": reply, "tools": tools_used}
     if refusal:
         item["ticket_refusal"] = refusal
+        cut = item["text"].find("РЕКОМЕНДАЦИЯ НА ДЕФЕКТОВКУ")  # текст рекомендации показан карточкой — не дублируем
+        if cut > 0:
+            item["text"] = item["text"][:cut].rstrip(" \n:*") or item["text"]
     if reply_ru:
         item["text_ru"] = reply_ru
     if drafts:

@@ -130,7 +130,7 @@ export function StatusStrip({ diagnosis }) {
     <div className={'strip ' + s.cls}>
       {s.icon} <b>{s.short}</b>
       {d.anomaly_type && <span> · {d.anomaly_type} {d.anomaly_title}</span>}
-      {a.urgency && <span> · приоритет {URG[a.urgency]}</span>}
+      {a.urgency && a.decision === 'repair' && <span> · приоритет {URG[a.urgency]}</span>}
     </div>
   )
 }
