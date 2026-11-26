@@ -1,0 +1,43 @@
+# Стенд: приложение, заглушки заказчика и Caddy (HTTPS). Запуск из папки deploy: docker compose up -d
+services:
+  app:
+    build: ..
+    image: ai-mechanik
+    restart: unless-stopped
+    env_file: ../.env
+    environment:
+      ML_URL: http://mock-ml:8001
+      TOIR_URL: http://mock-toir:8002
+      MANUALS_DIR: /manuals
+      INDEX_DIR: /app/data/index
+    volumes:
+      - ${MANUALS_HOST_DIR:-../../ai_mech}:/manuals:ro   # PDF из приватного репозитория, не из образа
+      - ../data:/app/data                               # индекс и SQLite
+      - ../logs:/app/logs                               # журнал шагов агента
+    depends_on: [mock-ml, mock-toir]
+
+  mock-ml:
+    image: ai-mechanik
+    restart: unless-stopped
+    command: ["uvicorn", "mock_ml.app:app", "--app-dir", "mock", "--host", "0.0.0.0", "--port", "8001"]
+
+  mock-toir:
+    image: ai-mechanik
+    restart: unless-stopped
+    command: ["uvicorn", "mock_toir.app:app", "--app-dir", "mock", "--host", "0.0.0.0", "--port", "8002"]
+
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    ports: ["80:80", "443:443"]
+    environment:
+      DOMAIN: ${DOMAIN:?укажите DOMAIN в deploy/.env}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on: [app]
+
+volumes:
+  caddy_data:
+  caddy_config:

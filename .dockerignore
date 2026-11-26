@@ -1,0 +1,13 @@
+.git
+.env
+*.env.local
+**/node_modules
+frontend/dist
+data
+logs
+manuals
+*.pdf
+*.npy
+**/__pycache__
+.pytest_cache
+.venv

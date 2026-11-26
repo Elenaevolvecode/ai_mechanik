@@ -1,0 +1,6 @@
+# Caddy сам получает HTTPS-сертификат Let's Encrypt для {$DOMAIN}
+# (например 1-2-3-4.sslip.io — бесплатный адрес по IP сервера, домен покупать не нужно).
+{$DOMAIN} {
+	encode gzip
+	reverse_proxy app:8000
+}
