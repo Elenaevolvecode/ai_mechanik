@@ -1,0 +1,107 @@
+"""SQLite: статистика по машинам (диагностики, решения, заявки), состояние диалогов, журнал шагов агента."""
+import json
+import sqlite3
+import threading
+from datetime import datetime, timezone
+
+from .config import settings
+
+_lock = threading.Lock()
+_conn: sqlite3.Connection | None = None
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS diagnoses (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    created_at TEXT NOT NULL,
+    conversation_id TEXT,
+    vehicle_id TEXT NOT NULL,
+    session_id TEXT NOT NULL,
+    status TEXT, anomaly_type TEXT, anomaly_score REAL, confidence REAL, signal_quality TEXT,
+    decision TEXT, urgency TEXT,
+    raw_json TEXT
+);
+CREATE TABLE IF NOT EXISTS drafts (
+    draft_id TEXT PRIMARY KEY,
+    created_at TEXT NOT NULL,
+    conversation_id TEXT NOT NULL,
+    vehicle_id TEXT NOT NULL,
+    session_id TEXT NOT NULL,
+    payload_json TEXT NOT NULL,
+    urgency_basis TEXT,
+    status TEXT NOT NULL,          -- pending | sent | cancelled | error
+    ticket_id TEXT
+);
+CREATE TABLE IF NOT EXISTS tickets (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    created_at TEXT NOT NULL,
+    ticket_id TEXT NOT NULL,
+    draft_id TEXT,
+    conversation_id TEXT,
+    vehicle_id TEXT NOT NULL,
+    session_id TEXT NOT NULL,
+    anomaly_type TEXT, urgency TEXT,
+    payload_json TEXT
+);
+CREATE TABLE IF NOT EXISTS conversations (
+    conversation_id TEXT PRIMARY KEY,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    vehicle_id TEXT NOT NULL,
+    session_id TEXT NOT NULL,
+    state_json TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS agent_log (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    ts TEXT NOT NULL,
+    conversation_id TEXT,
+    turn_id TEXT,
+    kind TEXT NOT NULL,            -- user | llm | tool | answer | error | ticket
+    name TEXT,
+    duration_ms INTEGER,
+    tokens_in INTEGER,
+    tokens_out INTEGER,
+    data_json TEXT
+);
+CREATE INDEX IF NOT EXISTS ix_diag_vehicle ON diagnoses(vehicle_id);
+CREATE INDEX IF NOT EXISTS ix_tickets_vehicle ON tickets(vehicle_id);
+CREATE INDEX IF NOT EXISTS ix_log_conv ON agent_log(conversation_id);
+"""
+
+
+def now() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+def conn() -> sqlite3.Connection:
+    global _conn
+    if _conn is None:
+        settings.db_path.parent.mkdir(parents=True, exist_ok=True)
+        _conn = sqlite3.connect(settings.db_path, check_same_thread=False)
+        _conn.row_factory = sqlite3.Row
+        _conn.executescript(SCHEMA)
+    return _conn
+
+
+def execute(sql: str, params: tuple = ()) -> int:
+    with _lock:
+        cur = conn().execute(sql, params)
+        conn().commit()
+        return cur.lastrowid
+
+
+def query(sql: str, params: tuple = ()) -> list[dict]:
+    with _lock:
+        return [dict(r) for r in conn().execute(sql, params).fetchall()]
+
+
+def dumps(x) -> str:
+    return json.dumps(x, ensure_ascii=False, default=str)
+
+
+def reset_for_tests(path):
+    """Переключить БД на другой файл (для тестов)."""
+    global _conn
+    if _conn is not None:
+        _conn.close()
+    _conn = None
+    settings.db_path = path

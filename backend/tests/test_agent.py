@@ -1,0 +1,103 @@
+"""Сценарии С1 и С3 с подменённой LLM: проверяем цикл инструментов, защиты, журнал и токены."""
+import json
+
+from app import agent, db
+from app.tools import Conversation, submit_draft
+
+
+class ScriptedLLM:
+    """Отвечает по сценарию: функция получает сообщения и возвращает очередное сообщение ассистента."""
+
+    def __init__(self, script):
+        self.script = script
+        self.calls = 0
+
+    def chat(self, messages, tools):
+        self.calls += 1
+        return self.script(messages), {"tokens_in": 100, "tokens_out": 20, "model": "fake"}
+
+
+def _call(name, args=None, cid="c1"):
+    return {"role": "assistant", "content": "", "tool_calls": [
+        {"id": cid, "type": "function", "function": {"name": name, "arguments": json.dumps(args or {})}}]}
+
+
+def _last_tool(messages):
+    return json.loads(next(m for m in reversed(messages) if m["role"] == "tool")["content"])
+
+
+def test_c1_anomaly_explain_and_ticket():
+    def script(messages):
+        last = messages[-1]
+        if last["role"] == "user" and "диагност" in last["content"]:
+            return _call("get_diagnosis")
+        if last["role"] == "tool" and "assessment" in last["content"]:
+            return _call("search_manual", {"query": "форсунка давление начала впрыскивания"}, "c2")
+        if last["role"] == "tool" and '"results"' in last["content"]:
+            r = _last_tool(messages)["results"][0]
+            return {"role": "assistant", "content": f"**Что случилось** ... {r['cite']}"}
+        if last["role"] == "user" and "заявк" in last["content"]:
+            search = next(json.loads(m["content"]) for m in messages if m["role"] == "tool" and '"results"' in m["content"])
+            r = search["results"][0]
+            return _call("create_ticket", {"conclusion": "Неисправность топливоподачи",
+                                           "operations": ["Проверить форсунки"], "spare_parts": [],
+                                           "references": [{"manual": r["manual"], "pdf_page": r["pdf_page"]}]}, "c3")
+        if last["role"] == "tool" and "draft_id" in last["content"]:
+            return {"role": "assistant", "content": "Проверьте черновик и нажмите «Подтвердить и отправить»."}
+        return {"role": "assistant", "content": "?"}
+
+    agent.set_llm(ScriptedLLM(script))
+    conv = Conversation.create("M333YK47", "S-0005")
+    r1 = agent.run_turn(conv, "Получить результат диагностики")
+    assert [t["name"] for t in r1["message"]["tools"]] == ["get_diagnosis", "search_manual"]
+    assert r1["message"]["diagnosis"]["assessment"]["decision"] == "repair"
+    assert "page:yamz236_" in r1["message"]["text"]
+    assert r1["tokens_in"] == 300 and r1["tokens_out"] == 60
+
+    conv = Conversation.load(conv.id)  # состояние переживает перезагрузку
+    r2 = agent.run_turn(conv, "Создай заявку")
+    draft = r2["message"]["drafts"][0]
+    assert draft["payload"]["urgency"] == "medium"
+    t = submit_draft(draft["draft_id"])
+    assert t["ticket_id"].startswith("TKT-")
+
+    logs = db.query("SELECT kind, name, tokens_in FROM agent_log WHERE conversation_id = ?", (conv.id,))
+    kinds = [x["kind"] for x in logs]
+    assert "tool" in kinds and "llm" in kinds and "ticket" in kinds
+    assert all(x["tokens_in"] == 100 for x in logs if x["kind"] == "llm")
+
+
+def test_c3_failed_recording_no_ticket():
+    def script(messages):
+        last = messages[-1]
+        if last["role"] == "user" and "диагност" in last["content"]:
+            return _call("get_diagnosis")
+        if last["role"] == "tool" and "do_not_conclude" in last["content"]:
+            return {"role": "assistant", "content": "Запись не удалась, повторите запись."}
+        if last["role"] == "user" and "заявк" in last["content"]:
+            return _call("create_ticket", {"conclusion": "x", "operations": ["y"], "spare_parts": [],
+                                           "references": [{"manual": "236.01.01 РК", "pdf_page": 41}]}, "c2")
+        if last["role"] == "tool":
+            res = _last_tool(messages)
+            assert res.get("errors"), res
+            return {"role": "assistant", "content": "Заявку создать нельзя: сначала повторите запись."}
+        return {"role": "assistant", "content": "?"}
+
+    agent.set_llm(ScriptedLLM(script))
+    conv = Conversation.create("P456AT178", "S-0003")
+    r1 = agent.run_turn(conv, "Получить результат диагностики")
+    assert r1["message"]["diagnosis"]["assessment"]["decision"] == "failed"
+    r2 = agent.run_turn(conv, "Создай заявку")
+    assert "drafts" not in r2["message"]
+    assert db.query("SELECT count(*) AS n FROM drafts WHERE conversation_id = ?", (conv.id,))[0]["n"] == 0
+
+
+def test_llm_error_does_not_crash():
+    class Broken:
+        def chat(self, messages, tools):
+            raise RuntimeError("boom")
+
+    agent.set_llm(Broken())
+    conv = Conversation.create("P456AT178", "S-0001")
+    r = agent.run_turn(conv, "Привет")
+    assert "Ошибка" in r["message"]["text"]

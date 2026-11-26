@@ -1,0 +1,47 @@
+import socket
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+import httpx
+import pytest
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "backend"))
+
+from app import db  # noqa: E402
+from app.config import settings  # noqa: E402
+
+
+def _free_port() -> int:
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+@pytest.fixture(scope="session", autouse=True)
+def mocks(tmp_path_factory):
+    """Поднимает настоящие заглушки заказчика на свободных портах."""
+    procs, urls = [], {}
+    for name, mod in (("ml", "mock_ml.app:app"), ("toir", "mock_toir.app:app")):
+        port = _free_port()
+        procs.append(subprocess.Popen([sys.executable, "-m", "uvicorn", mod, "--port", str(port)], cwd=ROOT / "mock",
+                                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
+        urls[name] = f"http://127.0.0.1:{port}"
+    for url in urls.values():
+        for _ in range(100):
+            try:
+                if httpx.get(url + "/health", timeout=0.5).status_code == 200:
+                    break
+            except httpx.HTTPError:
+                time.sleep(0.1)
+    settings.ml_url, settings.toir_url = urls["ml"], urls["toir"]
+    tmp = tmp_path_factory.mktemp("data")
+    db.reset_for_tests(tmp / "test.sqlite3")
+    settings.log_path = tmp / "agent.jsonl"
+    if not (settings.index_dir / "chunks.jsonl").exists():
+        subprocess.run([sys.executable, str(ROOT / "scripts" / "build_index.py"), "--no-embed"], check=True)
+    yield urls
+    for p in procs:
+        p.terminate()

@@ -1,0 +1,167 @@
+"""HTTP API «Цифрового механика». Запуск из папки backend: uvicorn app.main:app --port 8000"""
+from functools import lru_cache
+
+import pymupdf
+from fastapi import FastAPI, HTTPException
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse, Response
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field
+
+from . import db, fleet, services
+from .agent import run_turn
+from .config import settings
+from .manuals import BY_ID, MANUALS, manual_path, manuals_for_engine
+from .tools import Conversation, ToolError, cancel_draft, submit_draft
+
+app = FastAPI(title="Цифровой механик", version="0.1")
+app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
+
+
+class StartRequest(BaseModel):
+    vehicle_id: str = Field(min_length=1)
+    session_id: str = Field(min_length=1)
+
+
+class MessageRequest(BaseModel):
+    text: str = Field(min_length=1, max_length=4000)
+
+
+@app.get("/api/health")
+def health():
+    index_ok = (settings.index_dir / "chunks.jsonl").exists()
+    return {"status": "ok", "index": index_ok, "llm_key": bool(settings.openai_api_key),
+            "ml_url": settings.ml_url, "toir_url": settings.toir_url}
+
+
+@app.get("/api/config")
+def config():
+    return {"low_confidence_threshold": settings.low_confidence_threshold,
+            "recheck_before_trip_types": settings.recheck_before_trip_types,
+            "high_urgency_types": settings.high_urgency_types,
+            "high_urgency_score": settings.high_urgency_score, "low_urgency_score": settings.low_urgency_score,
+            "fault_types": fleet.fault_types(),
+            "manuals": [{"id": m.id, "designation": m.designation, "engines": m.engines} for m in MANUALS]}
+
+
+@app.get("/api/vehicles")
+def list_vehicles():
+    out = []
+    for v in fleet.vehicles():
+        card = fleet.vehicle_card(v)
+        card["sessions"] = [{"session_id": s["session_id"], "checked_at": s["checked_at"]} for s in v["sessions"]]
+        out.append(card)
+    return out
+
+
+@app.get("/api/vehicles/{vehicle_id}")
+def vehicle(vehicle_id: str):
+    v = fleet.get_vehicle(vehicle_id)
+    if not v:
+        raise HTTPException(404, "Машина не найдена")
+    card = fleet.vehicle_card(v)
+    card["sessions"] = [{"session_id": s["session_id"], "checked_at": s["checked_at"]} for s in v["sessions"]]
+    card["manuals"] = [{"id": m.id, "designation": m.designation} for m in manuals_for_engine(v["engine_model"])]
+    card["tickets"] = db.query("SELECT ticket_id, created_at, session_id, anomaly_type, urgency FROM tickets "
+                               "WHERE vehicle_id = ? ORDER BY created_at DESC", (vehicle_id,))
+    return card
+
+
+@app.post("/api/conversations")
+def start_conversation(req: StartRequest):
+    if not fleet.get_session(req.vehicle_id, req.session_id):
+        raise HTTPException(404, "Неизвестная машина или проверка")
+    conv = Conversation.create(req.vehicle_id, req.session_id)
+    return {"conversation_id": conv.id, "vehicle": fleet.vehicle_card(conv.vehicle), "session_id": conv.session_id}
+
+
+def _conv(conversation_id: str) -> Conversation:
+    conv = Conversation.load(conversation_id)
+    if not conv:
+        raise HTTPException(404, "Диалог не найден")
+    return conv
+
+
+def _ui_with_draft_status(conv: Conversation) -> list[dict]:
+    ids = [d["draft_id"] for m in conv.ui for d in m.get("drafts", [])]
+    if not ids:
+        return conv.ui
+    rows = db.query(f"SELECT draft_id, status, ticket_id FROM drafts WHERE draft_id IN ({','.join('?' * len(ids))})",
+                    tuple(ids))
+    st = {r["draft_id"]: r for r in rows}
+    for m in conv.ui:
+        for d in m.get("drafts", []):
+            if d["draft_id"] in st:
+                d["status"], d["ticket_id"] = st[d["draft_id"]]["status"], st[d["draft_id"]]["ticket_id"]
+    return conv.ui
+
+
+@app.get("/api/conversations/{conversation_id}")
+def get_conversation(conversation_id: str):
+    conv = _conv(conversation_id)
+    return {"conversation_id": conv.id, "vehicle": fleet.vehicle_card(conv.vehicle), "session_id": conv.session_id,
+            "messages": _ui_with_draft_status(conv),
+            "diagnosis": {"result": conv.diagnosis, "assessment": conv.assessment} if conv.diagnosis else None}
+
+
+@app.post("/api/conversations/{conversation_id}/messages")
+def post_message(conversation_id: str, req: MessageRequest):
+    conv = _conv(conversation_id)
+    return run_turn(conv, req.text.strip())
+
+
+@app.post("/api/drafts/{draft_id}/confirm")
+def confirm_draft(draft_id: str):
+    try:
+        return submit_draft(draft_id)
+    except ToolError as e:
+        raise HTTPException(409, str(e))
+    except services.ServiceError as e:
+        raise HTTPException(502, e.message)
+
+
+@app.post("/api/drafts/{draft_id}/cancel")
+def cancel(draft_id: str):
+    cancel_draft(draft_id)
+    return {"status": "cancelled"}
+
+
+@app.get("/api/stats/vehicles/{vehicle_id}")
+def vehicle_stats(vehicle_id: str):
+    return {"diagnoses": db.query("SELECT created_at, session_id, status, anomaly_type, anomaly_score, confidence, "
+                                  "decision, urgency FROM diagnoses WHERE vehicle_id = ? ORDER BY id", (vehicle_id,)),
+            "tickets": db.query("SELECT * FROM tickets WHERE vehicle_id = ? ORDER BY id", (vehicle_id,))}
+
+
+@lru_cache(maxsize=8)
+def _doc(manual_id: str):
+    return pymupdf.open(manual_path(BY_ID[manual_id]))
+
+
+@lru_cache(maxsize=64)
+def _render(manual_id: str, page: int, zoom: float) -> bytes:
+    pix = _doc(manual_id)[page - 1].get_pixmap(matrix=pymupdf.Matrix(zoom, zoom))
+    return pix.tobytes("png")
+
+
+@app.get("/api/manuals/{manual_id}/pages/{page}.png")
+def page_png(manual_id: str, page: int, zoom: float = 1.6):
+    if manual_id not in BY_ID:
+        raise HTTPException(404, "Руководство не найдено")
+    if not 1 <= page <= _doc(manual_id).page_count:
+        raise HTTPException(404, "Нет такой страницы")
+    zoom = min(max(zoom, 0.5), 3.0)
+    return Response(_render(manual_id, page, zoom), media_type="image/png",
+                    headers={"Cache-Control": "public, max-age=86400"})
+
+
+# Собранный фронт (frontend/dist) раздаётся тем же сервером
+if settings.frontend_dist.exists():
+    app.mount("/assets", StaticFiles(directory=settings.frontend_dist / "assets"), name="assets")
+
+    @app.get("/{path:path}", include_in_schema=False)
+    def spa(path: str):
+        f = settings.frontend_dist / path
+        if path and f.is_file():
+            return FileResponse(f)
+        return FileResponse(settings.frontend_dist / "index.html")
