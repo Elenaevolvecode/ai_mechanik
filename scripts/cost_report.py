@@ -88,6 +88,8 @@ def main():
     ap.add_argument("--sensitivity", default="2.5,10", help="варианты числа вопросов для чувствительности")
     ap.add_argument("--server-rub", type=float, default=1500, help="сервер стенда, ₽ в месяц (docs/ДЕПЛОЙ.md: 1000–1500)")
     ap.add_argument("--server-rub-min", type=float, default=1000, help="нижняя граница цены сервера, ₽ в месяц")
+    ap.add_argument("--warm-runs", help="повторный прогон части сценариев при тёплом кэше (JSON run_scenarios)")
+    ap.add_argument("--warm-log", help="журнал повторного прогона при тёплом кэше")
     ap.add_argument("--baseline-log", help="журнал до оптимизации — для колонки «до»")
     ap.add_argument("--out")
     args = ap.parse_args()
@@ -213,40 +215,72 @@ def main():
 
     # --- пересчёт на парк ---
     best = min(all_runs, key=lambda x: sum(r["sum"]["rub"] for r in x[2]) if all(not r["problems"] for r in x[2]) else 1e9)
-    path, model, rows = best
-    first_by_dec = defaultdict(list)
-    question_costs, ticket_costs = [], []
-    for r in rows:
-        for i, (tid, steps) in enumerate(r["turn_costs"]):
-            q = next((s["text"] for s in steps if s["kind"] == "user"), "")
-            c = summarize(steps)["rub"]
-            if q.lower().startswith("получить результат"):
-                first_by_dec[r["decision"]].append(c)
-            elif "заявк" in q.lower():
-                if r["draft"]:
-                    ticket_costs.append(c)
-            else:
-                question_costs.append(c)
-    avg = lambda xs: sum(xs) / len(xs) if xs else 0.0  # noqa: E731
+    path, model, rows = best if not args.warm_runs else all_runs[0]
     mix = defaultdict(int)
     for v in fleet.vehicles():
-        for s in v["sessions"]:
-            mix[assess(s, v)["decision"]] += 1
+        for s_ in v["sessions"]:
+            mix[assess(s_, v)["decision"]] += 1
     total = sum(mix.values())
-    fallback = avg([c for xs in first_by_dec.values() for c in xs])
-    diag_cost = sum(mix[d] / total * (avg(first_by_dec[d]) if first_by_dec[d] else fallback) for d in mix)
-    q_cost = avg(question_costs)
-    t_cost = avg(ticket_costs)
     repair_share = mix["repair"] / total
     checks_month = 50 * 30 / 14
+    avg = lambda xs: sum(xs) / len(xs) if xs else 0.0  # noqa: E731
 
-    def per_check(q: float) -> float:
-        return diag_cost + q * q_cost + repair_share * t_cost
+    def unit_costs(rws):
+        first_by_dec, question_costs, ticket_costs = defaultdict(list), [], []
+        for r in rws:
+            for tid, steps in r["turn_costs"]:
+                q = next((x["text"] for x in steps if x["kind"] == "user"), "") or ""
+                c = summarize(steps)["rub"]
+                if q.lower().startswith("получить результат"):
+                    first_by_dec[r["decision"]].append(c)
+                elif "заявк" in q.lower():
+                    if r["draft"]:
+                        ticket_costs.append(c)
+                else:
+                    question_costs.append(c)
+        fallback = avg([c for xs in first_by_dec.values() for c in xs])
+        diag = sum(mix[d] / total * (avg(first_by_dec[d]) if first_by_dec[d] else fallback) for d in mix)
+        return diag, avg(question_costs), avg(ticket_costs)
 
+    # тёплый кэш: С1–С3 из повторного прогона, остальные сценарии — из основного
+    warm_rows = None
+    if args.warm_runs:
+        wrecs = load_log([args.warm_log])
+        warm = {}
+        for r in json.loads(Path(args.warm_runs).read_text(encoding="utf-8")):
+            tcs = turn_costs(wrecs, r["conversation_id"])
+            warm[r["name"]] = {**r, "turn_costs": tcs, "sum": summarize([x for _, st in tcs for x in st])}
+        warm_rows = [warm.get(r["name"], r) for r in rows]
+        w("\n## Холодный и тёплый кэш промпта (С1–С3)\n")
+        w("У Qwen 3.6 кэшируется неизменная голова запроса — системный промпт и описания инструментов (≈ 1,9 тыс. токенов, "
+          "0,05 ₽ вместо 0,20 ₽ за 1000). Остальной контекст хода (результат диагностики, найденные фрагменты, история) каждый "
+          "раз новый и в кэш не попадает, поэтому разница между холодным и тёплым кэшем — десятки копеек, а не разы.\n")
+        w("**Холодный кэш** бывает после изменения промпта или описаний инструментов (новая версия агента), после долгого "
+          "простоя (кэш у провайдера живёт ограниченное время) и на первом запросе после перезапуска; в рабочем режиме с "
+          "регулярными проверками кэш тёплый. Перед демо кэш прогревается кнопкой «Прогрев перед демо».\n")
+        w(f"| Сценарий | Холодный кэш ({Path(path).stem}), ₽ | из кэша, тыс. | Тёплый кэш ({Path(args.warm_runs).stem}), ₽ | из кэша, тыс. | Вызовов модели (хол. / тёпл.) |")
+        w("|---|---|---|---|---|---|")
+        for r in rows:
+            if r["name"] in warm:
+                c, h = r["sum"], warm[r["name"]]["sum"]
+                w(f"| {r['name']} | {fmt(c['rub'])} | {fmt(c['cached'] / 1000, 1)} | **{fmt(h['rub'])}** | {fmt(h['cached'] / 1000, 1)} | "
+                  f"{c['llm_calls']} / {h['llm_calls']} |")
+        w("\nЧисло вызовов модели в одном и том же сценарии меняется от запуска к запуску (например, лишний вызов истории машины "
+          "или повторный запрос диагностики) — это даёт разброс сильнее, чем кэш.\n")
+
+    def fleet_numbers(rws, q):
+        diag, qc, tc = unit_costs(rws)
+        return diag, qc, tc, diag + q * qc + repair_share * tc
+
+    main_rows = warm_rows or rows
     main_q = args.questions
     variants = [float(x) for x in args.sensitivity.split(",") if x.strip()]
-    model_month = per_check(main_q) * checks_month
-    w(f"\n## Пересчёт на парк (по прогону {Path(path).stem}, модель {model})\n")
+    diag_cost, q_cost, t_cost, pc = fleet_numbers(main_rows, main_q)
+    model_month = pc * checks_month
+    cold = fleet_numbers(rows, main_q) if warm_rows else None
+    title_src = (f"тёплый кэш: С1–С3 из {Path(args.warm_runs).stem}, остальное из {Path(path).stem}" if warm_rows
+                 else f"прогон {Path(path).stem}")
+    w(f"\n## Пересчёт на парк ({title_src}, модель {model})\n")
     w("Допущения:\n")
     w("- 50 машин, проверка раз в две недели → " + fmt(checks_month, 1) + " проверок в месяц (30 дней / 14 × 50);")
     w(f"- **основное допущение — {fmt(main_q, 0)} вопросов механика на проверку**: наш пользователь — механик с минимальной "
@@ -254,24 +288,40 @@ def main():
       "в таблице чувствительности;")
     w(f"- заявка — при каждом уверенном отклонении (доля таких проверок в данных заказчика {fmt(repair_share * 100, 0)} %);")
     w("- исходы проверок распределены как в vehicles.json: " + ", ".join(f"{k} {v}" for k, v in sorted(mix.items())) + f" из {total};")
-    w("- стоимость каждого шага — среднее по нашим прогонам этого исхода (вопрос — среднее по вопросам из сценариев);")
-    w("- повторное открытие той же проверки бесплатно (ответ из БД), сбой записи — один короткий вызов модели.\n")
-    w("| Статья | ₽ |")
-    w("|---|---|")
-    w(f"| Получение диагностики (средневзвешенно по исходам) | {fmt(diag_cost)} |")
-    w(f"| Один вопрос механика (среднее) | {fmt(q_cost)} |")
-    w(f"| Создание заявки (среднее) | {fmt(t_cost)} |")
-    w(f"| **Одна проверка** (диагностика + {fmt(main_q, 0)} вопросов + заявка с долей {fmt(repair_share * 100, 0)} %) | **{fmt(per_check(main_q))}** |")
-    w(f"| **Модель: парк в месяц** ({fmt(checks_month, 1)} проверок) | **{fmt(model_month)}** |")
-    w(f"| **Модель: парк в год** | **{fmt(model_month * 12, 0)}** |")
+    w("- стоимость каждого шага — среднее по прогонам этого исхода (вопрос — среднее по вопросам из сценариев);")
+    if warm_rows:
+        w("- **основной расчёт — тёплый кэш** (рабочий режим); холодный кэш — верхняя граница (после изменения промпта, "
+          "долгого простоя или перезапуска);")
+    w("- повторное открытие той же проверки бесплатно (ответ из БД).\n")
+    w("| Статья | ₽" + (" (тёплый кэш, основной расчёт) | ₽ (холодный кэш)" if cold else "") + " |")
+    w("|---|---|" + ("---|" if cold else ""))
+    def row(label, a, b=None, bold=False):
+        f = (lambda x: f"**{x}**") if bold else (lambda x: x)
+        w(f"| {f(label)} | {f(a)} |" + (f" {b} |" if cold else ""))
+    row("Получение диагностики (средневзвешенно по исходам)", fmt(diag_cost), fmt(cold[0]) if cold else None)
+    row("Один вопрос механика (среднее)", fmt(q_cost), fmt(cold[1]) if cold else None)
+    row("Создание заявки (среднее)", fmt(t_cost), fmt(cold[2]) if cold else None)
+    row(f"Одна проверка (диагностика + {fmt(main_q, 0)} вопросов + заявка с долей {fmt(repair_share * 100, 0)} %)", fmt(pc),
+        fmt(cold[3]) if cold else None, True)
+    row(f"Модель: парк в месяц ({fmt(checks_month, 1)} проверок)", fmt(model_month), fmt(cold[3] * checks_month) if cold else None, True)
+    row("Модель: парк в год", fmt(model_month * 12, 0), fmt(cold[3] * checks_month * 12, 0) if cold else None, True)
+    if cold:
+        upper = max(pc, cold[3])
+        w(f"\n**Верхняя граница** — бо́льшая из двух оценок: {fmt(upper)} ₽ за проверку, {fmt(upper * checks_month)} ₽ в месяц на модель. "
+          f"На уровне парка тёплый и холодный кэш различаются меньше чем на {fmt(abs(pc - cold[3]) / max(pc, cold[3]) * 100 + 0.5, 0)} %: "
+          "кэш экономит десятки копеек на сценарий, а число вызовов модели и объём найденных фрагментов от запуска к запуску "
+          "колеблются сильнее (в тёплом прогоне вопрос в С2 обошёлся дороже, чем в холодном). Поэтому холодный кэш — не строгая "
+          "граница сверху, а второй замер; для бюджета берите верхнюю границу.")
 
     w("\n### Чувствительность к числу вопросов механика\n")
-    w("| Вопросов на проверку | ₽ за проверку | Модель, ₽ в месяц | Модель, ₽ в год |")
-    w("|---|---|---|---|")
+    w("| Вопросов на проверку | ₽ за проверку | Модель, ₽ в месяц | Модель, ₽ в год" + (" | Верхняя граница, ₽ в месяц" if cold else "") + " |")
+    w("|---|---|---|---|" + ("---|" if cold else ""))
     for q in sorted(set(variants + [main_q])):
+        p_ = fleet_numbers(main_rows, q)[3]
         label = f"{fmt(q, 1 if q % 1 else 0)}" + (" — основное допущение" if q == main_q else
                                                   " — пример заказчика (2–3)" if 2 <= q <= 3 else "")
-        w(f"| {label} | {fmt(per_check(q))} | {fmt(per_check(q) * checks_month)} | {fmt(per_check(q) * checks_month * 12, 0)} |")
+        w(f"| {label} | {fmt(p_)} | {fmt(p_ * checks_month)} | {fmt(p_ * checks_month * 12, 0)} |"
+          + (f" {fmt(max(p_, fleet_numbers(rows, q)[3]) * checks_month)} |" if cold else ""))
 
     w("\n## Полная стоимость владения в месяц\n")
     w(f"Сервер стенда — ВМ из `docs/ДЕПЛОЙ.md` (2 vCPU, 4 ГБ RAM, 40 ГБ NVMe; Timeweb Cloud, около "
@@ -279,19 +329,22 @@ def main():
       "приложение, заглушки, Caddy, индекс и SQLite; модели — по API Yandex AI Studio.\n")
     w("| Статья | ₽ в месяц |")
     w("|---|---|")
-    w(f"| Модель (Yandex AI Studio), {fmt(main_q, 0)} вопросов на проверку | {fmt(model_month)} |")
+    w(f"| Модель (Yandex AI Studio), {fmt(main_q, 0)} вопросов на проверку" + (", тёплый кэш" if cold else "") + f" | {fmt(model_month)} |")
     w(f"| Сервер стенда (ВМ) | {fmt(args.server_rub, 0)} |")
     w(f"| **Итого в месяц** | **{fmt(model_month + args.server_rub)}** |")
+    if cold:
+        w(f"| Итого в месяц, верхняя граница (бо́льшая из оценок тёплого и холодного кэша) | {fmt(max(pc, cold[3]) * checks_month + args.server_rub)} |")
     w(f"| Итого в месяц при ВМ за {fmt(args.server_rub_min, 0)} ₽ | {fmt(model_month + args.server_rub_min)} |")
     w(f"| **Итого в год** | **{fmt((model_month + args.server_rub) * 12, 0)}** |")
     one_time = idx_rub + ocr_rub
     w(f"\nРазово (не входит в месяц): индексация руководств и OCR — {fmt(one_time)} ₽ (повторяются только при смене руководств "
       "или модели эмбеддингов).\n")
-    w("| Вопросов на проверку | Модель, ₽ в месяц | Сервер, ₽ в месяц | Итого, ₽ в месяц |")
-    w("|---|---|---|---|")
+    w("| Вопросов на проверку | Модель, ₽ в месяц | Сервер, ₽ в месяц | Итого, ₽ в месяц" + (" | Итого, верхняя граница" if cold else "") + " |")
+    w("|---|---|---|---|" + ("---|" if cold else ""))
     for q in sorted(set(variants + [main_q])):
-        m = per_check(q) * checks_month
-        w(f"| {fmt(q, 1 if q % 1 else 0)} | {fmt(m)} | {fmt(args.server_rub, 0)} | {fmt(m + args.server_rub)} |")
+        m = fleet_numbers(main_rows, q)[3] * checks_month
+        w(f"| {fmt(q, 1 if q % 1 else 0)} | {fmt(m)} | {fmt(args.server_rub, 0)} | {fmt(m + args.server_rub)} |"
+          + (f" {fmt(max(m / checks_month, fleet_numbers(rows, q)[3]) * checks_month + args.server_rub)} |" if cold else ""))
     text = "\n".join(out) + "\n"
     if args.out:
         Path(args.out).write_text(text, encoding="utf-8")

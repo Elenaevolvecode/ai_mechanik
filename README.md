@@ -69,7 +69,7 @@ Docker-образ (`Dockerfile`) и `deploy/docker-compose.yml`: приложе�
 
 ## Модели и стоимость
 
-По умолчанию агент работает на **Qwen 3.6 35B** (`qwen3.6-35b-a3b/latest`, без скрытых размышлений), перевод — **Alice AI LLM Flash**, эмбеддинги — `text-search-doc/query`. На 14 сценариях и ловушках Qwen проходит всё за ~1,3 ₽ в среднем на сценарий (С1 ≈ 2,3 ₽, С2 ≈ 2,3 ₽, С3 ≈ 0,7 ₽; цены из детализации Yandex Cloud); YandexGPT 5.1 тоже проходит всё, но ~5,9 ₽ — переключается одной строкой `YANDEX_CHAT_MODEL=yandexgpt-5.1/latest` (и пустой `LLM_REASONING_EFFORT`). Расчёт по журналу: `python scripts/cost_report.py --runs run.json --log logs/agent.jsonl`; итоги, допущения и пересчёт на парк — [docs/СТОИМОСТЬ.md](docs/СТОИМОСТЬ.md).
+По умолчанию агент работает на **Qwen 3.6 35B** (`qwen3.6-35b-a3b/latest`, без скрытых размышлений), перевод — **Alice AI LLM Flash**, эмбеддинги — `text-search-doc/query`. На 15 сценариях и ловушках Qwen проходит всё за ~1,5 ₽ в среднем на сценарий (тёплый кэш: С1 ≈ 3,2 ₽, С2 ≈ 2,2 ₽, С3 ≈ 1,2 ₽; цены из детализации Yandex Cloud); YandexGPT 5.1 (сравнение 27.11) тоже проходит всё, но ~5,9 ₽ — переключается одной строкой `YANDEX_CHAT_MODEL=yandexgpt-5.1/latest` (и пустой `LLM_REASONING_EFFORT`). Расчёт по журналу: `python scripts/cost_report.py --runs run.json --log logs/agent.jsonl`; итоги, допущения и пересчёт на парк — [docs/СТОИМОСТЬ.md](docs/СТОИМОСТЬ.md).
 
 ## Проверка
 
