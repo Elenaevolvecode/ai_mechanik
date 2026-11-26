@@ -76,6 +76,8 @@ Docker-образ (`Dockerfile`) и `deploy/docker-compose.yml`: приложе�
 ```bash
 cd backend && python -m pytest -q        # правила, защиты инструментов, сценарии С1 и С3 с подменённой LLM
 python scripts/run_scenarios.py --json run.json   # живой прогон С1–С3 и ловушек с проверками цифр и цитат
+python scripts/golden_set.py                      # золотой набор поиска: 10 вопросов с известными страницами (≈0 ₽)
+python scripts/golden_set.py --agent              # то же с ответом агента (≈8 ₽) — гонять после каждой правки поиска
 ```
 
 ## Архитектура
