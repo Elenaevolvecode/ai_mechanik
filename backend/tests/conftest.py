@@ -37,6 +37,8 @@ def mocks(tmp_path_factory):
             except httpx.HTTPError:
                 time.sleep(0.1)
     settings.ml_url, settings.toir_url = urls["ml"], urls["toir"]
+    # юнит-тесты не ходят к моделям Яндекса (ни LLM, ни эмбеддинги, ни перевод): только подставные ответы
+    settings.yandex_api_key = ""
     tmp = tmp_path_factory.mktemp("data")
     db.reset_for_tests(tmp / "test.sqlite3")
     settings.log_path = tmp / "agent.jsonl"

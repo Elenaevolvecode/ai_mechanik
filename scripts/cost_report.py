@@ -83,6 +83,7 @@ def main():
     ap.add_argument("--runs", action="append", required=True, help="JSON из run_scenarios.py --json")
     ap.add_argument("--log", action="append", required=True, help="журнал шагов агента (JSON Lines)")
     ap.add_argument("--measure-index", action="store_true", help="замерить токены индексации на выборке (≈25 запросов)")
+    ap.add_argument("--index-tokens", type=int, help="уже замеренные токены индексации (без вызовов API)")
     ap.add_argument("--questions", type=float, default=2.5, help="вопросов механика на проверку")
     ap.add_argument("--baseline-log", help="журнал до оптимизации — для колонки «до»")
     ap.add_argument("--out")
@@ -95,8 +96,7 @@ def main():
     w("Сценарий — от получения диагностики до ответа механику или заявки: все вызовы модели агента, эмбеддинги поисковых "
       "запросов и перевод. Цены, ₽ за 1000 токенов (вход / выход / кэш): " + "; ".join(
           f"{k} {fmt(v[0])} / {fmt(v[1])} / {fmt(v[2])}" for k, v in PRICES.items()) + ".\n")
-    w("Допущения по ценам: цена выхода = цене входа, если заказчик не указал другую; эмбеддинги — 0,01 ₽ за 1000 токенов; "
-      "YandexGPT 5.1 — 0,8 ₽ (выведено из счёта за день). Уточнить по прайсу — `LLM_PRICES` в `.env`.\n")
+    w("Цены — из детализации Yandex Cloud (28.11); переопределяются в `LLM_PRICES` в `.env`.\n")
 
     all_runs = []
     for path in args.runs:
@@ -194,11 +194,16 @@ def main():
     ocr_rub = cost(settings.yandex_vision_model, ocr_in, ocr_out)
     w("| Работа | Объём | Токены вход / выход | ₽ |")
     w("|---|---|---|---|")
-    if args.measure_index:
-        idx_tok, n_chunks, ratio = measure_index_tokens()
+    if args.measure_index or args.index_tokens:
+        if args.index_tokens:
+            idx_tok, ratio = args.index_tokens, None
+            n_chunks = sum(1 for _ in open(settings.index_dir / "chunks.jsonl", encoding="utf-8"))
+        else:
+            idx_tok, n_chunks, ratio = measure_index_tokens()
         idx_rub = cost(settings.yandex_embed_doc_model, idx_tok, 0)
         w(f"| Эмбеддинги фрагментов (`{model_key(settings.yandex_embed_doc_model)}`) | {n_chunks} фрагментов | "
-          f"≈{idx_tok} / 0 (замер: {fmt(ratio, 3)} токена на символ по 25 фрагментам) | {fmt(idx_rub)} |")
+          f"≈{idx_tok} / 0" + (f" (замер: {fmt(ratio, 3)} токена на символ по 25 фрагментам)" if ratio else
+                                " (замер 27.11: 0,304 токена на символ по 25 фрагментам)") + f" | {fmt(idx_rub)} |")
     w(f"| OCR страниц без текста (`{model_key(settings.yandex_vision_model)}`) | {len(ocr_ok)} страниц | {ocr_in} / {ocr_out} | {fmt(ocr_rub)} |")
     w("\nИндексация повторяется только при смене руководств или модели эмбеддингов; разбор PDF и BM25 — локально, бесплатно.\n")
 

@@ -61,7 +61,7 @@ def test_c1_anomaly_explain_and_ticket():
     assert [t["name"] for t in r1["message"]["tools"]] == ["get_diagnosis", "search_manual"]
     assert r1["message"]["diagnosis"]["assessment"]["decision"] == "repair"
     assert "page:yamz236_" in r1["message"]["text"]
-    assert r1["tokens_in"] >= 300 and r1["tokens_out"] == 60  # + токены эмбеддингов запроса, если есть ключ
+    assert r1["tokens_in"] == 300 and r1["tokens_out"] == 60  # в тестах эмбеддинги запроса отключены
 
     conv = Conversation.load(conv.id)  # состояние переживает перезагрузку
     r2 = agent.run_turn(conv, "Создай заявку")
