@@ -8,7 +8,7 @@ from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import db, fleet, services
+from . import db, fleet, services, yandex
 from .agent import run_turn
 from .config import settings
 from .manuals import BY_ID, MANUALS, manual_path, manuals_for_engine
@@ -30,7 +30,8 @@ class MessageRequest(BaseModel):
 @app.get("/api/health")
 def health():
     index_ok = (settings.index_dir / "chunks.jsonl").exists()
-    return {"status": "ok", "index": index_ok, "llm_key": bool(settings.openai_api_key),
+    return {"status": "ok", "index": index_ok, "llm_configured": not yandex.missing_settings(),
+            "chat_model": yandex.chat_model_uri(), "yandex_base_url": settings.yandex_base_url,
             "ml_url": settings.ml_url, "toir_url": settings.toir_url}
 
 

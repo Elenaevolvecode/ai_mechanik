@@ -8,17 +8,17 @@ AI-агент для механика на посту ТО. Хакатон «И�
 
 ## Запуск за 5 минут
 
-Нужны Python 3.10+ и Node.js 18+ (Node только для сборки фронта).
+Нужны Python 3.10+, Node.js 18+ (только для сборки фронта) и API-ключ Yandex AI Studio. Пошагово для Windows — [docs/ЗАПУСК_WINDOWS.md](docs/ЗАПУСК_WINDOWS.md).
 
 ```bash
 git clone <repo> && cd ai_mechanik
 python -m venv .venv
 source .venv/bin/activate          # Windows: .venv\Scripts\activate
 pip install -r requirements.txt -r mock/requirements.txt
-cp .env.example .env               # Windows: copy .env.example .env — и впишите OPENAI_API_KEY
+cp .env.example .env               # Windows: copy .env.example .env — и впишите YANDEX_API_KEY и YANDEX_FOLDER_ID
 ```
 
-1. Индекс руководств (отдельная команда; с ключом считаются и эмбеддинги, без ключа — только BM25):
+1. Индекс руководств (отдельная команда; с ключом Яндекса считаются и эмбеддинги, без ключа — только BM25). После смены модели эмбеддингов индекс нужно перестроить:
 
    ```bash
    python scripts/build_index.py
@@ -61,9 +61,10 @@ python scripts/run_scenarios.py          # живой прогон С1–С3 и 
 
 ```
 frontend/ (React + Vite)  ──HTTP──▶  backend/app (FastAPI)
-                                       ├─ agent.py      цикл function calling (OpenAI)
+                                       ├─ agent.py      цикл function calling (YandexGPT)
                                        ├─ tools.py      инструменты агента + защиты
                                        ├─ policy.py     правила по исходам, приоритет заявки
+                                       ├─ yandex.py     клиент Yandex AI Studio (OpenAI-совместимый API)
                                        ├─ rag.py        гибридный поиск BM25 + эмбеддинги (RRF)
                                        ├─ services.py   Mock ML /diagnose, Mock ТОиР /tickets (URL из .env)
                                        ├─ db.py         SQLite: диагностики, решения, заявки, диалоги, журнал
@@ -123,7 +124,12 @@ manuals/                 шесть руководств в PDF
 
 | Переменная | Назначение |
 |---|---|
-| `OPENAI_API_KEY`, `OPENAI_MODEL`, `OPENAI_EMBED_MODEL` | Модель агента и эмбеддингов |
+| `YANDEX_API_KEY` | API-ключ сервисного аккаунта Yandex Cloud (роль `ai.languageModels.user`) |
+| `YANDEX_FOLDER_ID` | ID каталога в Yandex Cloud |
+| `YANDEX_BASE_URL` | Адрес OpenAI-совместимого API, по умолчанию `https://ai.api.cloud.yandex.net/v1` |
+| `YANDEX_CHAT_MODEL` | Модель агента: `yandexgpt-5.1` → `gpt://<каталог>/yandexgpt-5.1`, можно полный URI |
+| `YANDEX_EMBED_DOC_MODEL`, `YANDEX_EMBED_QUERY_MODEL` | Эмбеддинги фрагментов и запросов: `text-search-doc/latest`, `text-search-query/latest` |
+| `LLM_TEMPERATURE` | Температура генерации (0.2) |
 | `ML_URL`, `TOIR_URL` | Адреса Mock ML и Mock ТОиР (F6) — заменить на рабочие сервисы |
 | `LOW_CONFIDENCE_THRESHOLD` | Порог уверенности (0.6) |
 | `RECHECK_BEFORE_TRIP_TYPES` | Типы, при которых передиагностика до рейса (F02,F03) |

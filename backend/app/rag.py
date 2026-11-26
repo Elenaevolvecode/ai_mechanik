@@ -9,6 +9,7 @@ from functools import lru_cache
 import numpy as np
 from rank_bm25 import BM25Okapi
 
+from . import yandex
 from .config import settings
 from .manuals import BY_ID, manuals_for_engine
 from .textproc import tokenize
@@ -41,11 +42,12 @@ class ManualIndex:
         emb_path = settings.index_dir / EMB_FILE
         if emb_path.exists():
             meta = json.loads((settings.index_dir / EMB_META).read_text(encoding="utf-8"))
-            if meta.get("count") == len(chunks):
+            if meta.get("count") == len(chunks) and meta.get("model") == yandex.embed_model_name("doc"):
                 emb = np.load(emb_path).astype(np.float32)
                 emb /= np.linalg.norm(emb, axis=1, keepdims=True) + 1e-9
             else:
-                log.warning("Эмбеддинги не соответствуют фрагментам, используется только BM25")
+                log.warning("Эмбеддинги не соответствуют фрагментам или модели, используется только BM25. "
+                            "Перестройте индекс: python scripts/build_index.py")
         return cls(chunks, emb)
 
     # --- поиск ---
@@ -67,10 +69,10 @@ class ManualIndex:
         return [i for _, i in scored[:k]]
 
     def _dense(self, query: str, manual_ids: list[str], k: int) -> list[int]:
-        if self.embeddings is None or not settings.openai_api_key:
+        if self.embeddings is None or yandex.missing_settings():
             return []
         try:
-            qv = embed_texts([query])[0]
+            qv = embed_texts([query], kind="query")[0]
         except Exception as e:  # поиск не должен падать из-за эмбеддингов
             log.warning("Эмбеддинг запроса не получен: %s", e)
             return []
@@ -105,14 +107,9 @@ class ManualIndex:
         return out
 
 
-def openai_client():
-    from openai import OpenAI
-    return OpenAI(api_key=settings.openai_api_key, base_url=settings.openai_base_url)
-
-
-def embed_texts(texts: list[str]) -> np.ndarray:
-    resp = openai_client().embeddings.create(model=settings.embed_model, input=texts)
-    v = np.array([d.embedding for d in resp.data], dtype=np.float32)
+def embed_texts(texts: list[str], kind: str = "doc") -> np.ndarray:
+    """Эмбеддинги Яндекса: kind="doc" для фрагментов руководств, kind="query" для поисковых запросов."""
+    v = np.array(yandex.embed(texts, kind), dtype=np.float32)
     return v / (np.linalg.norm(v, axis=1, keepdims=True) + 1e-9)
 
 

@@ -48,3 +48,18 @@ def test_counts_match_data():
     from collections import Counter
     c = Counter(assess(s, v)["decision"] for v in fleet.vehicles() for s in v["sessions"])
     assert c["failed"] == 15 and c["recheck"] == 17
+
+
+def test_yandex_model_uris():
+    from app import yandex
+    from app.config import settings
+    old = settings.yandex_folder_id, settings.yandex_chat_model
+    settings.yandex_folder_id, settings.yandex_chat_model = "b1gtest", "yandexgpt-5.1"
+    try:
+        assert yandex.chat_model_uri() == "gpt://b1gtest/yandexgpt-5.1"
+        assert yandex.embed_model_name("doc") == "emb://b1gtest/text-search-doc/latest"
+        assert yandex.embed_model_name("query") == "emb://b1gtest/text-search-query/latest"
+        settings.yandex_chat_model = "gpt://other/yandexgpt/latest"
+        assert yandex.chat_model_uri() == "gpt://other/yandexgpt/latest"
+    finally:
+        settings.yandex_folder_id, settings.yandex_chat_model = old

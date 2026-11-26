@@ -1,4 +1,4 @@
-"""Живой прогон сценариев С1–С3 с настоящей LLM (нужен OPENAI_API_KEY в .env и запущенные заглушки).
+"""Живой прогон сценариев С1–С3 с настоящей LLM (нужны YANDEX_API_KEY и YANDEX_FOLDER_ID в .env и запущенные заглушки).
 
     python scripts/run_scenarios.py
     python scripts/run_scenarios.py --only C2

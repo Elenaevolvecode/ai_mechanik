@@ -3,6 +3,7 @@ import json
 import time
 import uuid
 
+from . import yandex
 from .agent_log import log_step
 from .config import settings
 from .manuals import manuals_for_engine
@@ -57,16 +58,20 @@ class LLMError(Exception):
     pass
 
 
-class OpenAILLM:
+class YandexLLM:
+    """YandexGPT через OpenAI-совместимый API Yandex AI Studio (function calling)."""
+
     def __init__(self):
-        if not settings.openai_api_key:
-            raise LLMError("Не задан OPENAI_API_KEY в .env")
-        from openai import OpenAI
-        self.client = OpenAI(api_key=settings.openai_api_key, base_url=settings.openai_base_url)
+        missing = yandex.missing_settings()
+        if missing:
+            raise LLMError("Не заданы в .env: " + ", ".join(missing))
+        self.client = yandex.client()
+        self.model = yandex.chat_model_uri()
 
     def chat(self, messages: list[dict], tools: list[dict]) -> tuple[dict, dict]:
-        resp = self.client.chat.completions.create(model=settings.openai_model, messages=messages, tools=tools,
-                                                   tool_choice="auto")
+        extra = {"temperature": settings.llm_temperature} if settings.llm_temperature is not None else {}
+        resp = self.client.chat.completions.create(model=self.model, messages=messages, tools=tools,
+                                                   tool_choice="auto", **extra)
         msg = resp.choices[0].message
         out = {"role": "assistant", "content": msg.content or ""}
         if msg.tool_calls:
@@ -75,7 +80,7 @@ class OpenAILLM:
                                  for tc in msg.tool_calls]
         u = resp.usage
         usage = {"tokens_in": getattr(u, "prompt_tokens", None), "tokens_out": getattr(u, "completion_tokens", None),
-                 "model": resp.model}
+                 "model": resp.model or self.model}
         return out, usage
 
 
@@ -85,7 +90,7 @@ _llm = None
 def get_llm():
     global _llm
     if _llm is None:
-        _llm = OpenAILLM()
+        _llm = YandexLLM()
     return _llm
 
 

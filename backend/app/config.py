@@ -13,11 +13,15 @@ def _list(name: str, default: str) -> list[str]:
 
 
 class Settings:
-    # OpenAI
-    openai_api_key: str = os.getenv("OPENAI_API_KEY", "")
-    openai_base_url: str | None = os.getenv("OPENAI_BASE_URL") or None
-    openai_model: str = os.getenv("OPENAI_MODEL", "gpt-4.1-mini")
-    embed_model: str = os.getenv("OPENAI_EMBED_MODEL", "text-embedding-3-small")
+    # YandexGPT через Yandex AI Studio (OpenAI-совместимый API)
+    yandex_api_key: str = os.getenv("YANDEX_API_KEY", "")
+    yandex_folder_id: str = os.getenv("YANDEX_FOLDER_ID", "")
+    yandex_base_url: str = os.getenv("YANDEX_BASE_URL", "https://ai.api.cloud.yandex.net/v1").rstrip("/")
+    # Короткое имя (yandexgpt-5.1) разворачивается в gpt://<каталог>/yandexgpt-5.1; полный URI берётся как есть
+    yandex_chat_model: str = os.getenv("YANDEX_CHAT_MODEL", "yandexgpt-5.1")
+    yandex_embed_doc_model: str = os.getenv("YANDEX_EMBED_DOC_MODEL", "text-search-doc/latest")
+    yandex_embed_query_model: str = os.getenv("YANDEX_EMBED_QUERY_MODEL", "text-search-query/latest")
+    llm_temperature: float | None = float(os.environ["LLM_TEMPERATURE"]) if os.getenv("LLM_TEMPERATURE") else 0.2
 
     # Внешние сервисы
     ml_url: str = os.getenv("ML_URL", "http://127.0.0.1:8001").rstrip("/")

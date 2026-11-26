@@ -1,6 +1,6 @@
 """Разбор PDF-руководств по страницам и построение поискового индекса.
 
-    python scripts/build_index.py            # BM25 + эмбеддинги (если есть OPENAI_API_KEY)
+    python scripts/build_index.py            # BM25 + эмбеддинги Яндекса (если заданы YANDEX_API_KEY и YANDEX_FOLDER_ID)
     python scripts/build_index.py --no-embed # только BM25
 
 Результат: data/index/chunks.jsonl (+ embeddings.npy). Номер страницы — номер страницы PDF, с 1.
@@ -9,7 +9,6 @@ import argparse
 import json
 import re
 import sys
-import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -20,7 +19,8 @@ import pymupdf  # noqa: E402
 
 from app.config import settings  # noqa: E402
 from app.manuals import MANUALS, manual_path  # noqa: E402
-from app.rag import CHUNKS_FILE, EMB_FILE, EMB_META, embed_texts  # noqa: E402
+from app import yandex  # noqa: E402
+from app.rag import CHUNKS_FILE, EMB_FILE, EMB_META  # noqa: E402
 from app.textproc import clean_page_text, tokenize  # noqa: E402
 
 CHUNK_CHARS = 1200
@@ -89,26 +89,18 @@ def main():
     (settings.index_dir / "empty_pages.json").write_text(json.dumps(empty_pages, ensure_ascii=False, indent=1), encoding="utf-8")
 
     emb_path = settings.index_dir / EMB_FILE
-    if args.no_embed or not settings.openai_api_key:
+    missing = yandex.missing_settings()
+    if args.no_embed or missing:
         if emb_path.exists():
             emb_path.unlink()
-        print("Эмбеддинги не считались (нет OPENAI_API_KEY или --no-embed): поиск будет только BM25")
+        why = "--no-embed" if args.no_embed else "не заданы " + ", ".join(missing)
+        print(f"Эмбеддинги не считались ({why}): поиск будет только BM25")
     else:
-        vecs, batch = [], 128
-        for i in range(0, len(chunks), batch):
-            texts = [f"{c['manual']}, стр. {c['pdf_page']}\n{c['text']}" for c in chunks[i:i + batch]]
-            for attempt in range(4):
-                try:
-                    vecs.append(embed_texts(texts))
-                    break
-                except Exception as e:
-                    if attempt == 3:
-                        raise
-                    print("повтор после ошибки:", e)
-                    time.sleep(2 ** attempt)
-            print(f"эмбеддинги {min(i + batch, len(chunks))}/{len(chunks)}")
-        np.save(emb_path, np.vstack(vecs).astype(np.float16))
-        (settings.index_dir / EMB_META).write_text(json.dumps({"model": settings.embed_model, "count": len(chunks)}), encoding="utf-8")
+        texts = [f"{c['manual']}, стр. {c['pdf_page']}\n{c['text']}" for c in chunks]
+        vecs = yandex.embed_many(texts, "doc", progress=lambda n: print(f"эмбеддинги {n}/{len(texts)}", flush=True))
+        np.save(emb_path, np.asarray(vecs, dtype=np.float16))
+        (settings.index_dir / EMB_META).write_text(
+            json.dumps({"model": yandex.embed_model_name("doc"), "count": len(chunks)}), encoding="utf-8")
     print(f"Готово: {len(chunks)} фрагментов в {settings.index_dir}")
 
 
