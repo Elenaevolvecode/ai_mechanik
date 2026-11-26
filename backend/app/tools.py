@@ -313,8 +313,13 @@ def validate_ticket(conv: Conversation, conclusion: str, operations: list, spare
     if bad:
         errors.append("Невалидные ссылки: " + "; ".join(bad))
     if not refs and not bad:
-        errors.append(f"В руководстве на {conv.vehicle['engine_model']} не найдена процедура проверки или ремонта этого узла"
-                      + (f" (не годятся: {'; '.join(dropped)})" if dropped else ""))
+        good = [f"{m}, стр. {p}" for m, p in conv.seen_pages if page_evidence(conv, m, p)[0]]
+        if good:  # среди найденных есть страницы именно про этот узел — модель может исправить ссылки
+            errors.append("Невалидные ссылки: указанные страницы не про этот узел (" + "; ".join(dropped)
+                          + "). Подходят найденные страницы: " + "; ".join(good[:6]))
+        else:
+            errors.append(f"В руководстве на {conv.vehicle['engine_model']} не найдена процедура проверки или ремонта этого узла"
+                          + (f" (не годятся: {'; '.join(dropped)})" if dropped else ""))
     payload = {
         "vehicle_id": conv.vehicle_id, "session_id": conv.session_id, "anomaly_type": d.get("anomaly_type"),
         "conclusion": conclusion, "urgency": a.get("urgency"), "operations": operations,
