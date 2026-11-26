@@ -154,3 +154,27 @@ def test_history_is_compacted_after_turn():
     compact_history(c, 0)
     short = _j.loads(c.messages[-1]["content"])
     assert "found_pages" in short and "results" not in short
+
+
+def test_search_includes_best_pages_of_each_manual():
+    """У ЯМЗ-236М2 два руководства (РЭ и РК): в выдаче должны быть страницы обоих, чтобы противоречия попадали в контекст."""
+    for q in ("регулировка тепловых зазоров клапанов", "момент затяжки болтов крышек коренных подшипников",
+              "буксировка автомобиля"):
+        manuals = {r["manual"] for r in get_index().search(q, "ЯМЗ-236М2", k=4)}
+        assert manuals == {"236-3902150-Б РЭ", "236.01.01 РК"}, q
+    c = _conv("M333YK47", "S-0005", diagnose=False)
+    res = tools.search_manual(c, ["регулировка тепловых зазоров клапанов", "регулировка клапанного механизма после остановки"])
+    assert {r["manual"] for r in res["results"]} == {"236-3902150-Б РЭ", "236.01.01 РК"}
+    assert ["236-3902150-Б РЭ", 31] in c.seen_pages  # «на холодном двигателе или менее чем через 15 минут»
+
+
+def test_time_condition_contradiction_detected():
+    """РЭ стр. 31: «менее чем через 15 минут после остановки» vs РК стр. 269/276: «не ранее, чем через 15 мин»."""
+    r = tools.find_contradictions([("236-3902150-Б РЭ", 31), ("236.01.01 РК", 269), ("236.01.01 РК", 276)])
+    pages = {(x["a_cite"], x["b_cite"]) for x in r}
+    assert r and all(x["value"] == "15 мин" for x in r)
+    assert any("стр. 31" in a and "стр. 269" in b for a, b in pages)
+    assert tools.find_contradictions([("236-3902150-Б РЭ", 65), ("236.01.01 РК", 41)]) == []
+    c = _conv("M333YK47", "S-0005", diagnose=False)
+    res = tools.search_manual(c, ["регулировка тепловых зазоров клапанов"])
+    assert res.get("contradictions") and "противоречие" in res["contradiction_note"]

@@ -166,6 +166,44 @@ def _trim(text: str, query: str, limit: int) -> str:
     return ("…" if start else "") + cut + ("…" if start + limit < len(text) else "")
 
 
+_SENT = re.compile(r"(?<=[.;])\s+|\n{2,}")
+_TIME = re.compile(r"(\d+)\s*(мин|час|ч\b)", re.IGNORECASE)
+_LOWER = re.compile(r"не\s+ранее|не\s+раньше|спустя|не\s+менее\s+чем\s+через", re.IGNORECASE)   # «не раньше, чем через N»
+_UPPER = re.compile(r"менее\s+чем\s+через|не\s+позднее|в\s+течение", re.IGNORECASE)            # «не позже, чем через N»
+
+
+def find_contradictions(pages: list[tuple[str, int]]) -> list[dict]:
+    """Расхождения в условиях по времени между страницами разных документов: одно и то же «N минут» с
+    противоположными ограничениями («не ранее чем через 15 мин» против «менее чем через 15 минут»)."""
+    from .manuals import BY_DESIGNATION
+    facts = []
+    for manual, page in pages:
+        text = " ".join(c["text"] for c in get_index().chunks
+                        if c["manual"] == manual and c["pdf_page"] == page and not c.get("is_ocr"))
+        text = re.sub(r"(\w)-\s*\n\s*(\w)", r"\1\2", text)
+        for sent in _SENT.split(text):
+            sent = re.sub(r"\s+", " ", sent).strip()
+            for m in _TIME.finditer(sent):
+                unit = "ч" if m.group(2).lower().startswith("ч") else "мин"
+                before = sent[max(0, m.start() - 40):m.start()]
+                kind = "lower" if _LOWER.search(before) and not re.search(r"(?<!не )менее\s+чем", before) else \
+                       "upper" if _UPPER.search(before) else None
+                if kind:
+                    facts.append({"manual": manual, "pdf_page": page, "value": (m.group(1), unit), "kind": kind,
+                                  "quote": sent[:300]})
+    out, seen = [], set()
+    for a in facts:
+        for b in facts:
+            if a["manual"] < b["manual"] and a["value"] == b["value"] and a["kind"] != b["kind"]:
+                key = (a["manual"], a["pdf_page"], b["manual"], b["pdf_page"])
+                if key in seen:
+                    continue
+                seen.add(key)
+                cite = lambda f: f"[{f['manual']}, стр. {f['pdf_page']}](page:{BY_DESIGNATION[f['manual']].id}/{f['pdf_page']})"  # noqa: E731
+                out.append({"value": " ".join(a["value"]), "a": a["quote"], "a_cite": cite(a), "b": b["quote"], "b_cite": cite(b)})
+    return out
+
+
 def search_manual(conv: Conversation, queries: list | None = None, query: str | None = None) -> dict:
     """1–2 запроса одним вызовом: лучшие страницы по обоим без повторов (экономит вызов модели)."""
     engine = conv.vehicle["engine_model"]
@@ -184,12 +222,20 @@ def search_manual(conv: Conversation, queries: list | None = None, query: str | 
             except Exception as e:  # без перевода ищем как есть
                 log.warning("Перевод запроса не удался: %s", e)
         per_query.append((q_ru, get_index().search(q_ru, engine, k=settings.search_top_k)))
-    results, seen = [], set()
+    candidates, seen = [], set()
     for i in range(settings.search_top_k):          # по очереди лучшие из каждого запроса
         for q_ru, res in per_query:
-            if i < len(res) and (res[i]["manual"], res[i]["pdf_page"]) not in seen and len(results) < settings.search_max_pages:
+            if i < len(res) and (res[i]["manual"], res[i]["pdf_page"]) not in seen:
                 seen.add((res[i]["manual"], res[i]["pdf_page"]))
-                results.append({**res[i], "text": _trim(res[i]["text"], q_ru, settings.fragment_chars)})
+                candidates.append((q_ru, res[i]))
+    # лучшая страница каждого руководства (РЭ и РК) остаётся в выдаче при обрезке — чтобы расхождения были видны
+    firsts = []
+    for q_ru, r in candidates:
+        if r["manual"] not in {x[1]["manual"] for x in firsts}:
+            firsts.append((q_ru, r))
+    keep = firsts + [c for c in candidates if c not in firsts]
+    keep = sorted(keep[:max(settings.search_max_pages, len(firsts))], key=candidates.index)
+    results = [{**r, "text": _trim(r["text"], q_ru, settings.fragment_chars)} for q_ru, r in keep]
     for r in results:
         key = [r["manual"], r["pdf_page"]]
         if key not in conv.seen_pages:
@@ -204,7 +250,20 @@ def search_manual(conv: Conversation, queries: list | None = None, query: str | 
                          **({"source": "OCR: распознано с изображения страницы, цифры могут быть ошибочны — "
                                        "нормативы отсюда не брать, только сослаться на рисунок"} if r.get("ocr") else {})}
                         for r in results],
-            "note": "Цифры и процедуры бери только из этих фрагментов, цитаты — дословно. Нет ответа — так и скажи."}
+            "note": "Цифры и процедуры бери только из этих фрагментов, цитаты — дословно. Нет ответа — так и скажи.",
+            **({"compare_documents": (f"Найдены страницы из разных документов ({' и '.join(sorted({r['manual'] for r in results}))}). "
+                                      "Сравни их между собой по условиям, срокам и цифрам. Если требования расходятся — "
+                                      "это противоречие: приведи обе формулировки дословно со ссылками, напиши «В руководствах "
+                                      "противоречие», посоветуй уточнить у специалиста или производителя, безопасный вариант — "
+                                      "только как «Рекомендация:».")}
+               if len({r["manual"] for r in results}) > 1 else {}),
+            **({"contradictions": contr,
+                "contradiction_note": ("ОБЯЗАТЕЛЬНО: в руководствах противоречие. Начни ответ словами «В руководствах "
+                                       "противоречие:» и приведи обе цитаты дословно с их ссылками. Не подавай ни одну "
+                                       "формулировку как факт — ни до, ни после цитат. Затем строкой для механика: «Уточните "
+                                       "у специалиста или производителя для вашей модификации двигателя.» Безопасный вариант — "
+                                       "только отдельной строкой «Рекомендация: …» (это совет, не цитата руководства).")}
+               if (contr := find_contradictions([(r["manual"], r["pdf_page"]) for r in results])) else {})}
 
 
 def _normalize_manual(name: str) -> str | None:

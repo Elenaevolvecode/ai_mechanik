@@ -92,19 +92,31 @@ class ManualIndex:
             for rank, i in enumerate(lst):
                 rrf[i] = rrf.get(i, 0) + 1 / (60 + rank)
         # фрагменты одной страницы объединяем: модель видит больше разных страниц
-        pages: dict[tuple, dict] = {}
+        all_pages: dict[tuple, dict] = {}
         for i in sorted(rrf, key=lambda i: -rrf[i]):
             c = self.chunks[i]
             key = (c["manual_id"], c["pdf_page"])
-            if key in pages:
-                if len(pages[key]["parts"]) < 2:
-                    pages[key]["parts"].append(c["text"])
+            if key in all_pages:
+                if len(all_pages[key]["parts"]) < 2:
+                    all_pages[key]["parts"].append(c["text"])
                 continue
-            if len(pages) >= k:
-                continue
-            pages[key] = {"chunk": c, "parts": [c["text"]], "score": rrf[i]}
+            all_pages[key] = {"chunk": c, "parts": [c["text"]], "score": rrf[i]}
+        # Если у двигателя несколько руководств (РЭ и РК), в выдачу обязательно попадают лучшие страницы каждого:
+        # так расхождения между документами оказываются в контексте модели, а не теряются за рейтингом.
+        ranked = list(all_pages)  # уже по убыванию релевантности
+        present = {m for m, _ in ranked}
+        quota = 2 if k >= 2 * max(1, len(present)) else 1
+        chosen: list[tuple] = []
+        for mid in manual_ids:
+            chosen += [key for key in ranked if key[0] == mid][:quota]
+        for key in ranked:
+            if len(chosen) >= k:
+                break
+            if key not in chosen:
+                chosen.append(key)
+        chosen = sorted(chosen[:max(k, len(present))], key=ranked.index)
         out = []
-        for (mid, page), v in pages.items():
+        for (mid, page), v in ((key, all_pages[key]) for key in chosen):
             m = BY_ID[mid]
             out.append({
                 "manual": m.designation,

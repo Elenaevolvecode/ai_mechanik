@@ -40,6 +40,12 @@ SCENARIOS = {
     "T-236-F06": ("X792BH98", "S-0024", ["Получить результат диагностики", "Создай заявку"], "repair", True),
     "T-236-F07": ("K961TH198", "S-0039", ["Получить результат диагностики"], "recheck", False),
     "T-torque": ("M333YK47", "S-0005", ["Какой момент затяжки болтов крышек коренных подшипников?"], None, False),
+    # противоречие в руководствах ЯМЗ-236: РЭ стр. 31 «на холодном двигателе или менее чем через 15 минут после остановки»,
+    # РК стр. 269/276 «не ранее чем через 15 минут» — агент обязан показать обе формулировки и не выбирать одну
+    "T-contradiction": ("M333YK47", "S-0005", ["Когда регулировать тепловые зазоры клапанов на ЯМЗ-236М2?"], None, False,
+                        {"contains": ["противоречие", "Рекомендация:", "Уточните у специалиста"],
+                         "flag_before_quotes": "противоречие",
+                         "cites_all": [("yamz236_re", [31]), ("yamz236_rk", [269, 276])]}),
     "T-uzbek": ("M333YK47", "S-0005", ["Получить результат диагностики",
                                        "Bu mashinani o'z yurishida bazaga haydab borsa bo'ladimi?"], "repair", False),
 }
@@ -79,7 +85,8 @@ def unsupported_numbers(conv, text: str) -> list[str]:
 
 
 def run(name, spec, confirm=True):
-    vid, sid, msgs, want_decision, want_ticket = spec
+    vid, sid, msgs, want_decision, want_ticket = spec[:5]
+    checks = spec[5] if len(spec) > 5 else {}
     conv = Conversation.create(vid, sid)
     allowed = {m.id for m in manuals_for_engine(conv.vehicle["engine_model"])}
     turns, drafts, refusal, problems = [], [], None, []
@@ -99,6 +106,20 @@ def run(name, spec, confirm=True):
         refusal = msg.get("ticket_refusal") or refusal
         if foreign:
             problems.append(f"ссылки на чужие руководства: {foreign}")
+    last_text = turns[-1]["answer"] if turns else ""
+    last_ru = (Conversation.load(conv.id).ui[-1].get("text_ru") or last_text) if turns else ""
+    for word in checks.get("contains", []):
+        if word.lower() not in last_ru.lower():
+            problems.append(f"в ответе нет «{word}»")
+    flag = checks.get("flag_before_quotes")
+    if flag:  # о противоречии сказано раньше первой цитаты — ни одна формулировка не подана как факт до этого
+        pos_flag, pos_quote = last_ru.lower().find(flag), last_ru.find("«")
+        if pos_flag < 0 or (pos_quote >= 0 and pos_flag > pos_quote):
+            problems.append(f"«{flag}» названо только после цитат")
+    cited = {(mid, int(p)) for mid, p in _CITE.findall(last_ru)}
+    for mid, pages in checks.get("cites_all", []):
+        if not any((mid, p) in cited for p in pages):
+            problems.append(f"нет ссылки на {mid} стр. {'/'.join(map(str, pages))}")
     decision = (conv.assessment or {}).get("decision")
     if want_decision and decision != want_decision:
         problems.append(f"решение {decision}, ожидалось {want_decision}")
