@@ -91,18 +91,28 @@ class ManualIndex:
         for lst in lists:
             for rank, i in enumerate(lst):
                 rrf[i] = rrf.get(i, 0) + 1 / (60 + rank)
-        best = sorted(rrf, key=lambda i: -rrf[i])[:k]
-        out = []
-        for i in best:
+        # фрагменты одной страницы объединяем: модель видит больше разных страниц
+        pages: dict[tuple, dict] = {}
+        for i in sorted(rrf, key=lambda i: -rrf[i]):
             c = self.chunks[i]
-            m = BY_ID[c["manual_id"]]
+            key = (c["manual_id"], c["pdf_page"])
+            if key in pages:
+                if len(pages[key]["parts"]) < 2:
+                    pages[key]["parts"].append(c["text"])
+                continue
+            if len(pages) >= k:
+                continue
+            pages[key] = {"chunk": c, "parts": [c["text"]], "score": rrf[i]}
+        out = []
+        for (mid, page), v in pages.items():
+            m = BY_ID[mid]
             out.append({
                 "manual": m.designation,
                 "manual_id": m.id,
-                "pdf_page": c["pdf_page"],
-                "cite": f"[{m.designation}, стр. {c['pdf_page']}](page:{m.id}/{c['pdf_page']})",
-                "text": c["text"],
-                "score": round(rrf[i], 4),
+                "pdf_page": page,
+                "cite": f"[{m.designation}, стр. {page}](page:{m.id}/{page})",
+                "text": "\n…\n".join(v["parts"]),
+                "score": round(v["score"], 4),
             })
         return out
 
