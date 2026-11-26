@@ -120,7 +120,8 @@ def assess(diag: dict, vehicle: dict) -> dict:
             else:
                 basis.append(f"Уверенное отклонение: confidence {conf:.2f} ≥ {warn_thr:.2f}, запись без помех.")
                 res.update(decision="repair", ticket_policy="allowed", ticket_allowed=True)
-                res["instruction"] = ("Найти в руководстве этого двигателя (search_manual) проверку узла и нормативы. Ответ: что "
+                res["instruction"] = ("Сразу вызови search_manual дважды одним ответом — запросы из search_hints (это узел этой "
+                                      "неисправности). По найденному: что "
                                       "случилось → чем грозит (гипотезы помечать «Гипотеза:», динамика из history.summary) → "
                                       "шаги проверки с дословными нормативами и ссылками → возможный ремонт → ограничения. "
                                       "Предложить создать заявку.")
