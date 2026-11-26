@@ -25,11 +25,11 @@ class Settings:
     yandex_folder_id: str = os.getenv("YANDEX_FOLDER_ID", "")
     yandex_base_url: str = os.getenv("YANDEX_BASE_URL", "https://ai.api.cloud.yandex.net/v1").rstrip("/")
     # Короткое имя (yandexgpt-5.1) разворачивается в gpt://<каталог>/yandexgpt-5.1; полный URI берётся как есть
-    yandex_chat_model: str = os.getenv("YANDEX_CHAT_MODEL", "yandexgpt-5.1")
+    yandex_chat_model: str = os.getenv("YANDEX_CHAT_MODEL", "qwen3.6-35b-a3b/latest")
     # Модель для перевода ответа на язык механика (по умолчанию — та же, что для агента)
     yandex_translate_model: str = os.getenv("YANDEX_TRANSLATE_MODEL", "aliceai-llm-flash/latest")
     # reasoning_effort для модели агента: "none" отключает скрытые размышления у Qwen (экономия выходных токенов)
-    llm_reasoning_effort: str = os.getenv("LLM_REASONING_EFFORT", "")
+    llm_reasoning_effort: str = os.getenv("LLM_REASONING_EFFORT", "none")
     answer_cache: bool = os.getenv("ANSWER_CACHE", "1") == "1"   # повтор той же проверки — ответ из БД
     # Мультимодальная модель для OCR страниц-картинок (проверено 27.11: qwen3.6 читает изображения)
     yandex_vision_model: str = os.getenv("YANDEX_VISION_MODEL", "qwen3.6-35b-a3b/latest")
