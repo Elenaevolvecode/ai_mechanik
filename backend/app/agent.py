@@ -16,8 +16,8 @@ SYSTEM_STATIC = """Ты — «Цифровой механик», помощни�
 простыми словами, по шагам. Отвечай всегда по-русски (перевод на язык механика делает система).
 
 Инструменты: get_diagnosis — результат проверки, решение по правилам (assessment) и инструкция; search_manual — поиск по
-руководствам ТОЛЬКО двигателя этой машины, запрос по-русски, не больше 2 поисков на вопрос; если нужно два поиска —
-вызови оба сразу в одном ответе (assessment.search_hints — удачные формулировки); create_ticket — черновик заявки, только по просьбе механика; get_vehicle_history — история машины.
+руководствам ТОЛЬКО двигателя этой машины, 1–2 запроса по-русски в одном вызове (queries), один вызов на вопрос
+(assessment.search_hints — удачные формулировки); create_ticket — черновик заявки, только по просьбе механика; get_vehicle_history — история машины.
 
 Правила:
 1. Цифры, процедуры, требования и запреты — только из фрагментов search_manual этого диалога, ДОСЛОВНОЙ цитатой в «…»
@@ -223,7 +223,8 @@ def run_turn(conv: Conversation, user_text: str, lang: str | None = None) -> dic
                 except json.JSONDecodeError:
                     args = {}
                 t0 = time.monotonic()
-                if name == "search_manual" and sum(t["name"] == "search_manual" for t in tools_used) >= settings.max_searches_per_turn:
+                done_q = sum(len(t["args"].get("queries") or [t["args"].get("query")]) for t in tools_used if t["name"] == "search_manual")
+                if name == "search_manual" and done_q >= settings.max_searches_per_turn:
                     result = {"error": f"Лимит: не больше {settings.max_searches_per_turn} поисков на вопрос. Отвечай по уже найденному."}
                 else:
                     result = run_tool(conv, name, args)
@@ -445,7 +446,7 @@ def _summary(name: str, result: dict) -> str:
         return f"{d['status']} {d.get('anomaly_type') or ''} → {result['assessment']['decision']}".strip()
     if name == "search_manual":
         pages = ", ".join(f"стр. {r['pdf_page']}" for r in result.get("results", [])) or "ничего не найдено"
-        return (f"перевод: «{result['query_ru']}» → " if result.get("query_ru") else "") + pages
+        return (f"перевод: {result['translated']} → " if result.get("translated") else "") + pages
     if name == "create_ticket":
         return "черновик заявки" if result.get("draft_id") else "отказ: " + "; ".join(result.get("errors", []))
     if name == "get_vehicle_history":

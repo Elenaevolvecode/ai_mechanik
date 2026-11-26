@@ -31,14 +31,13 @@ TOOL_SCHEMAS = [
     }},
     {"type": "function", "function": {
         "name": "search_manual",
-        "description": ("Поиск по руководствам на двигатель выбранной машины (руководства других двигателей недоступны). "
-                        "Возвращает фрагменты с обозначением документа, номером страницы PDF и готовой ссылкой cite. "
-                        "Пиши запрос по-русски техническими словами, как в руководстве (например «момент затяжки болтов "
-                        "крышек коренных подшипников», «давление масла номинальное», «буксировка»). Можно вызывать "
-                        "несколько раз с разными формулировками."),
+        "description": ("Поиск по руководствам на двигатель выбранной машины (другие недоступны). 1–2 запроса по-русски "
+                        "техническими словами, как в руководстве (например «момент затяжки болтов крышек коренных "
+                        "подшипников», «буксировка»). Возвращает фрагменты: документ, страница PDF, готовая ссылка cite."),
         "parameters": {"type": "object", "properties": {
-            "query": {"type": "string", "description": "Поисковый запрос на русском языке"},
-        }, "required": ["query"], "additionalProperties": False},
+            "queries": {"type": "array", "items": {"type": "string"}, "minItems": 1, "maxItems": 2,
+                        "description": "1–2 поисковых запроса на русском"},
+        }, "required": ["queries"], "additionalProperties": False},
     }},
     {"type": "function", "function": {
         "name": "create_ticket",
@@ -167,23 +166,36 @@ def _trim(text: str, query: str, limit: int) -> str:
     return ("…" if start else "") + cut + ("…" if start + limit < len(text) else "")
 
 
-def search_manual(conv: Conversation, query: str) -> dict:
+def search_manual(conv: Conversation, queries: list | None = None, query: str | None = None) -> dict:
+    """1–2 запроса одним вызовом: лучшие страницы по обоим без повторов (экономит вызов модели)."""
     engine = conv.vehicle["engine_model"]
-    original = query
-    if needs_translation(query):  # руководства на русском: сначала переводим запрос
-        try:
-            query = yandex.translate_to_russian(query)
-        except Exception as e:  # без перевода ищем как есть
-            log.warning("Перевод запроса не удался: %s", e)
-    results = get_index().search(query, engine, k=settings.search_top_k)
-    for r in results:
-        r["text"] = _trim(r["text"], query, settings.fragment_chars)
+    if isinstance(queries, str):  # одна строка — один запрос
+        queries = [queries]
+    qs = [q for q in (list(queries or []) + ([query] if query else [])) if isinstance(q, str) and q.strip()][:2]
+    if not qs:
+        return {"error": "Пустой запрос"}
+    per_query, translated = [], {}
+    for q in qs:
+        q_ru = q
+        if needs_translation(q):  # руководства на русском: сначала переводим запрос
+            try:
+                q_ru = yandex.translate_to_russian(q)
+                translated[q] = q_ru
+            except Exception as e:  # без перевода ищем как есть
+                log.warning("Перевод запроса не удался: %s", e)
+        per_query.append((q_ru, get_index().search(q_ru, engine, k=settings.search_top_k)))
+    results, seen = [], set()
+    for i in range(settings.search_top_k):          # по очереди лучшие из каждого запроса
+        for q_ru, res in per_query:
+            if i < len(res) and (res[i]["manual"], res[i]["pdf_page"]) not in seen and len(results) < settings.search_max_pages:
+                seen.add((res[i]["manual"], res[i]["pdf_page"]))
+                results.append({**res[i], "text": _trim(res[i]["text"], q_ru, settings.fragment_chars)})
     for r in results:
         key = [r["manual"], r["pdf_page"]]
         if key not in conv.seen_pages:
             conv.seen_pages.append(key)
     docs = [m.designation for m in manuals_for_engine(engine)]
-    tr = {"query_original": original, "query_ru": query} if query != original else {}
+    tr = {"translated": translated} if translated else {}
     if not results:
         return {**tr, "engine_model": engine, "manuals": docs, "results": [],
                 "note": f"В руководствах на {engine} ничего не найдено по этому запросу."}
@@ -192,7 +204,7 @@ def search_manual(conv: Conversation, query: str) -> dict:
                          **({"source": "OCR: распознано с изображения страницы, цифры могут быть ошибочны — "
                                        "нормативы отсюда не брать, только сослаться на рисунок"} if r.get("ocr") else {})}
                         for r in results],
-            "note": "Цифры и процедуры бери только из этих фрагментов. Если ответа в них нет — так и скажи."}
+            "note": "Цифры и процедуры бери только из этих фрагментов, цитаты — дословно. Нет ответа — так и скажи."}
 
 
 def _normalize_manual(name: str) -> str | None:
