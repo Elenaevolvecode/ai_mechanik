@@ -28,6 +28,7 @@ class Settings:
     yandex_chat_model: str = os.getenv("YANDEX_CHAT_MODEL", "yandexgpt-5.1")
     yandex_embed_doc_model: str = os.getenv("YANDEX_EMBED_DOC_MODEL", "text-search-doc/latest")
     yandex_embed_query_model: str = os.getenv("YANDEX_EMBED_QUERY_MODEL", "text-search-query/latest")
+    embed_workers: int = int(os.getenv("YANDEX_EMBED_WORKERS", "8"))
     llm_temperature: float | None = float(os.environ["LLM_TEMPERATURE"]) if os.getenv("LLM_TEMPERATURE") else 0.2
 
     # Внешние сервисы

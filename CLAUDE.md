@@ -15,8 +15,8 @@
 ## Стек
 
 - Бэкенд: Python 3.10+, FastAPI
-- LLM: **YandexGPT через Yandex AI Studio**, OpenAI-совместимый API (библиотека `openai`, function calling через `tools`). В `.env`: `YANDEX_API_KEY` (API-ключ сервисного аккаунта, заголовок `Authorization: Api-Key …`), `YANDEX_FOLDER_ID` (ID каталога, передаётся как `project` / `OpenAI-Project`), `YANDEX_BASE_URL` (по умолчанию `https://ai.api.cloud.yandex.net/v1`), `YANDEX_CHAT_MODEL` (по умолчанию `yandexgpt-5.1` → `gpt://<каталог>/yandexgpt-5.1`). Код клиента — `backend/app/yandex.py`
-- Эмбеддинги: Яндекс, асимметричные: `YANDEX_EMBED_DOC_MODEL` для фрагментов (`text-search-doc/latest` → `emb://<каталог>/…`, 256 измерений), `YANDEX_EMBED_QUERY_MODEL` для запросов (`text-search-query/latest`); индекс numpy + BM25 (`rank_bm25`) для гибридного поиска
+- LLM: **YandexGPT через Yandex AI Studio**, OpenAI-совместимый API (библиотека `openai`, function calling через `tools`). В `.env`: `YANDEX_API_KEY` (API-ключ сервисного аккаунта, заголовок `Authorization: Api-Key …`), `YANDEX_FOLDER_ID` (ID каталога, передаётся как `project` / `OpenAI-Project`), `YANDEX_BASE_URL` (по умолчанию `https://ai.api.cloud.yandex.net/v1`), `YANDEX_CHAT_MODEL` (по умолчанию `yandexgpt-5.1/latest` → `gpt://<каталог>/yandexgpt-5.1/latest`; проверено 27.11: модель отвечает и сама вызывает инструменты; список моделей каталога — `GET /v1/models`). Код клиента — `backend/app/yandex.py`
+- Эмбеддинги: Яндекс, асимметричные: `YANDEX_EMBED_DOC_MODEL` для фрагментов (`text-search-doc/latest` → `emb://<каталог>/…`, 256 измерений), `YANDEX_EMBED_QUERY_MODEL` для запросов (`text-search-query/latest`); индекс numpy + BM25 (`rank_bm25`) для гибридного поиска. API эмбеддингов принимает **один текст за запрос** (массив из нескольких строк → 400), поэтому индексация идёт параллельными одиночными запросами
 - PDF: PyMuPDF (`fitz`) — извлечение текста по страницам и рендер страницы в картинку
 - Фронт: React + Vite, адаптивный, удобный на телефоне
 - Mock-сервисы заказчика: папка `mock/` (запуск описан в их README), порты 8001 и 8002

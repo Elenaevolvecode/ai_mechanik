@@ -56,7 +56,7 @@ def test_yandex_model_uris():
     old = settings.yandex_folder_id, settings.yandex_chat_model
     settings.yandex_folder_id, settings.yandex_chat_model = "b1gtest", "yandexgpt-5.1"
     try:
-        assert yandex.chat_model_uri() == "gpt://b1gtest/yandexgpt-5.1"
+        assert yandex.chat_model_uri() == "gpt://b1gtest/yandexgpt-5.1/latest"
         assert yandex.embed_model_name("doc") == "emb://b1gtest/text-search-doc/latest"
         assert yandex.embed_model_name("query") == "emb://b1gtest/text-search-query/latest"
         settings.yandex_chat_model = "gpt://other/yandexgpt/latest"

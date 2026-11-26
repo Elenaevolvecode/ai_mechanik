@@ -1,7 +1,7 @@
 """Клиент YandexGPT / эмбеддингов Яндекса через OpenAI-совместимый API Yandex AI Studio.
 
 Адрес API, ключ, ID каталога и имена моделей — из .env. Короткие имена моделей
-разворачиваются в URI: yandexgpt-5.1 → gpt://<каталог>/yandexgpt-5.1,
+разворачиваются в URI: yandexgpt-5.1 → gpt://<каталог>/yandexgpt-5.1/latest,
 text-search-doc/latest → emb://<каталог>/text-search-doc/latest.
 """
 import logging
@@ -22,6 +22,8 @@ def _uri(scheme: str, name: str) -> str:
     name = name.strip()
     if "://" in name:
         return name
+    if "/" not in name:  # имена моделей в Yandex AI Studio идут с версией: yandexgpt-5.1/latest
+        name += "/latest"
     return f"{scheme}://{settings.yandex_folder_id}/{name}"
 
 
@@ -49,34 +51,31 @@ def embed(texts: list[str], kind: str = "doc") -> list[list[float]]:
     return [d.embedding for d in resp.data]
 
 
-def embed_many(texts: list[str], kind: str = "doc", batch: int = 32,
+def _embed_one(text: str, kind: str, attempts: int = 6) -> list[float]:
+    for attempt in range(attempts):
+        try:
+            return embed([text], kind)[0]
+        except Exception as e:
+            if attempt == attempts - 1:
+                raise
+            wait = min(30, 2 ** attempt)
+            log.warning("эмбеддинг: ошибка (%s), повтор через %s с", e, wait)
+            time.sleep(wait)
+
+
+def embed_many(texts: list[str], kind: str = "doc", workers: int | None = None,
                progress: Callable[[int], None] | None = None) -> list[list[float]]:
-    """Эмбеддинги для индексации: пакетами, а если API не принимает список — по одному, с паузами при ошибках."""
-    out: list[list[float]] = []
-    single = False
-    i = 0
-    while i < len(texts):
-        part = texts[i:i + (1 if single else batch)]
-        for attempt in range(6):
-            try:
-                vecs = embed(part, kind)
-                if len(vecs) != len(part):
-                    raise ValueError(f"получено {len(vecs)} векторов на {len(part)} текстов")
-                break
-            except Exception as e:
-                if not single and attempt == 0 and len(part) > 1:
-                    log.warning("Пакетный запрос не прошёл (%s), перехожу на запросы по одному", e)
-                    print("пакетный запрос не прошёл, отправляю по одному:", e)
-                    single = True
-                    part = texts[i:i + 1]
-                    continue
-                if attempt == 5:
-                    raise
-                wait = min(30, 2 ** attempt)
-                print(f"ошибка ({e}), повтор через {wait} с")
-                time.sleep(wait)
-        out.extend(vecs)
-        i += len(part)
-        if progress and (i % 100 < len(part) or i == len(texts)):
-            progress(i)
-    return out
+    """Эмбеддинги для индексации. API Яндекса принимает один текст за запрос, поэтому шлём параллельно."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    workers = workers or settings.embed_workers
+    out: list[list[float] | None] = [None] * len(texts)
+    done = 0
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        futures = {pool.submit(_embed_one, t, kind): i for i, t in enumerate(texts)}
+        for fut in futures:  # порядок отправки; ждём каждый по очереди
+            out[futures[fut]] = fut.result()
+            done += 1
+            if progress and (done % 100 == 0 or done == len(texts)):
+                progress(done)
+    return out  # type: ignore[return-value]
