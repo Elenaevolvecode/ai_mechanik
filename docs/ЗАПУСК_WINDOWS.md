@@ -35,7 +35,23 @@ git clone https://github.com/Elenaevolvecode/ai_mechanik.git
 
 Потом **File → Open Folder** → `Документы\ai_mechanik` → «Выбрать папку». Снова откройте терминал (Terminal → New Terminal → Command Prompt).
 
-**Если проект уже скачан** — откройте папку `ai_mechanik` в VS Code, терминал Command Prompt и скачайте изменения:
+> ⚠️ **27.11 история репозитория переписана** (из неё удалены PDF руководств). Если проект был скачан **до этого**, не делайте `git pull` и ничего не пушьте из старой копии — так PDF вернутся в репозиторий. Либо удалите старую папку `ai_mechanik` и скачайте заново (команды выше), либо выполните в ней один раз (локальные несохранённые изменения пропадут):
+>
+> ```bat
+> git fetch origin
+> ```
+>
+> ```bat
+> git checkout main
+> ```
+>
+> ```bat
+> git reset --hard origin/main
+> ```
+>
+> Папка `manuals` с PDF после этого останется на диске, но в git больше не попадёт.
+
+**Если проект уже скачан после 27.11** — откройте папку `ai_mechanik` в VS Code, терминал Command Prompt и скачайте изменения:
 
 ```bat
 git checkout main
