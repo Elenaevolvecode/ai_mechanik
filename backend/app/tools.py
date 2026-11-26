@@ -86,6 +86,7 @@ class Conversation:
         self.ui: list[dict] = s.get("ui", [])                     # что показываем в чате
         self.lang: str | None = s.get("lang")                     # язык механика (голосовой ввод)
         self.low_conf_ack: bool = s.get("low_conf_ack", False)    # механик подтвердил заявку при низкой уверенности
+        self.ticket_requested: bool = False                       # в текущем ходе механик попросил заявку (не хранится)
 
     @property
     def vehicle(self) -> dict:
@@ -398,6 +399,9 @@ def validate_ticket(conv: Conversation, conclusion: str, operations: list, spare
 
 
 def create_ticket(conv: Conversation, conclusion: str, operations: list, spare_parts: list, references: list) -> dict:
+    if not conv.ticket_requested:  # F7: заявка — только по команде механика
+        return {"created": False, "error": "Механик не просил заявку. Не создавай её сам — закончи ответ и предложи "
+                                           "создать заявку, если она уместна."}
     payload, errors, dropped = validate_ticket(conv, conclusion, operations, spare_parts, references)
     if errors:
         fixable = any(e.startswith(("Невалидные ссылки", "Пустой диагноз", "Нет работ")) for e in errors)

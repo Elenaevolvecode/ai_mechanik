@@ -89,3 +89,11 @@ def test_no_english_codes_in_basis():
             a = assess(sess, v)
             text = " ".join(a["basis"]) + " " + (a["urgency_basis"] or "")
             assert not re.search(r"anomaly_score|confidence|signal_quality|status =|\bmedium\b|\bhigh\b|\blow\b", text), text
+
+
+def test_search_hints_for_repair_and_recheck():
+    """Без подсказок модель ищет словами описания звука и теряет нормативы узла (регрессия С1, 28.11)."""
+    a = _a("M333YK47", "S-0005")  # F08
+    assert a["search_hints"] and any("впрыск" in h for h in a["search_hints"])
+    assert _a("O727CA198", "S-0051").get("search_hints")      # recheck
+    assert "search_hints" not in _a("P456AT178", "S-0003")    # сбой записи — искать нечего

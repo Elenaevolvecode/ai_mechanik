@@ -188,6 +188,7 @@ def run_turn(conv: Conversation, user_text: str, lang: str | None = None, voice:
     turn_id = "T-" + uuid.uuid4().hex[:8]
     if lang:
         conv.lang = lang if lang in LANGS else None
+    conv.ticket_requested = bool(re.search(r"заявк|ticket", user_text, re.IGNORECASE))  # F7: по команде механика
     cacheable = _cacheable(conv, user_text)
     if cacheable:
         cached = _from_cache(conv, turn_id, user_text)

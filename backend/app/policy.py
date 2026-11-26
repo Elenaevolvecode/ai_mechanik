@@ -125,6 +125,8 @@ def assess(diag: dict, vehicle: dict) -> dict:
                                       "случилось → чем грозит (гипотезы помечать «Гипотеза:», динамика из history.summary) → "
                                       "шаги проверки с дословными нормативами и ссылками → возможный ремонт → ограничения. "
                                       "Предложить создать заявку.")
+    if res["decision"] in ("repair", "recheck") and a_type in SEARCH_HINTS:
+        res["search_hints"] = SEARCH_HINTS[a_type]   # формулировки узла в терминах руководства — для search_manual
     res["title"] = DECISION_TITLES[res["decision"]]
     return res
 

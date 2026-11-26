@@ -9,6 +9,7 @@ pytestmark = pytest.mark.usefixtures("need_index")
 
 def _conv(vid, sid, diagnose=True):
     c = Conversation.create(vid, sid)
+    c.ticket_requested = True  # в тестах инструмента считаем, что механик попросил заявку
     if diagnose:
         tools.get_diagnosis(c)
     return c
@@ -178,3 +179,12 @@ def test_time_condition_contradiction_detected():
     c = _conv("M333YK47", "S-0005", diagnose=False)
     res = tools.search_manual(c, ["регулировка тепловых зазоров клапанов"])
     assert res.get("contradictions") and "противоречие" in res["contradiction_note"]
+
+
+
+def test_ticket_refused_without_mechanic_request():
+    """F7: модель не может сама создать заявку, если механик её не просил (Qwen делал так в первом ходе С1)."""
+    c = _conv("M333YK47", "S-0005")
+    c.ticket_requested = False
+    res = tools.create_ticket(c, "x", ["y"], [], [{"manual": "236.01.01 РК", "pdf_page": 41}])
+    assert "draft_id" not in res and "не просил" in res["error"]
