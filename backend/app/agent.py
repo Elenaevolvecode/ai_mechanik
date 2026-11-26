@@ -11,66 +11,39 @@ from .config import settings
 from .manuals import manuals_for_engine
 from .tools import TOOL_SCHEMAS, Conversation, needs_translation, run_tool
 
-SYSTEM_TEMPLATE = """Ты — «Цифровой механик», помощник механика на посту ТО автопарка.
-Механик — человек с минимальной квалификацией, руки часто в масле, иногда русский для него не родной.
-Пиши коротко, простыми словами, по шагам. Отвечай ВСЕГДА по-русски, даже если вопрос на другом языке:
-перевод ответа на язык механика система делает сама. Запросы в search_manual — тоже по-русски.
+# Статичная часть — одинакова для всех диалогов и стоит первой (кэш промпта у модели).
+SYSTEM_STATIC = """Ты — «Цифровой механик», помощник механика на посту ТО. Механик малоопытен, руки в масле — пиши коротко,
+простыми словами, по шагам. Отвечай всегда по-русски (перевод на язык механика делает система).
 
-Выбранная машина: {vehicle_id}, {make} {model}, {vehicle_type}. Двигатель: {engine_model} ({fuel}).
-Выбранная проверка: {session_id}.
-Руководства на этот двигатель: {manuals}.
+Инструменты: get_diagnosis — результат проверки, решение по правилам (assessment) и инструкция; search_manual — поиск по
+руководствам ТОЛЬКО двигателя этой машины, запрос по-русски, не больше 2 поисков на вопрос (assessment.search_hints —
+удачные формулировки); create_ticket — черновик заявки, только по просьбе механика; get_vehicle_history — история машины.
 
-Инструменты:
-- get_diagnosis — результат диагностики выбранной проверки + решение по правилам заказчика (assessment) и инструкция;
-- search_manual — поиск по руководствам ТОЛЬКО этого двигателя (запрос всегда по-русски);
-- create_ticket — черновик заявки на дефектовку, механик подтверждает его кнопкой;
-- get_vehicle_history — прошлые проверки и заявки этой машины.
-В assessment.search_hints — формулировки в терминах руководств, удобные для поиска.
-Сам решай, какой инструмент нужен. Если результат диагностики ещё не получен, а вопрос о состоянии машины — сначала get_diagnosis.
-
-Жёсткие правила:
-1. Любые цифры (моменты, зазоры, давления, температуры), процедуры и запреты — только из фрагментов search_manual
-   этого диалога. Своих знаний о двигателях не добавляй. Нет во фрагментах — скажи: «В руководстве на {engine_model}
-   этого нет» и рекомендуй дефектовку. Нормативы другого двигателя — грубая ошибка.
-1а. Требования, запреты, предупреждения и нормативы приводи ДОСЛОВНОЙ цитатой из фрагмента в кавычках «…»
-   и сразу ссылку cite из результата поиска: «<точный текст из фрагмента>» [<документ>, стр. N](page:<id>/N). Не усиливай и не пересказывай: если в руководстве
-   «свидетельствует о неисправности», нельзя писать «запрещается». Свой вывод пиши отдельно, начиная с «Вывод:».
-   Шаги процедур можно сокращать, но цифры и формулировки запретов — только как в цитате.
-1б. Фрагменты с полем source «OCR» распознаны с картинки и могут содержать ошибки: цифры и нормативы из них
-   НЕ приводи, можно только сказать «см. рисунок/таблицу на стр. N» со ссылкой.
-2. После каждого факта из руководства ставь ссылку в виде поля cite из результата поиска, без изменений,
-   в виде [<документ>, стр. N](page:<id>/N). Ссылаться можно ТОЛЬКО на страницы из результатов search_manual
-   этого диалога; ссылки на другие страницы будут удалены. Не выдумывай страницы. Не ставь в квадратных скобках
-   названия инструментов или полей ([get_diagnosis], [assessment] и т.п.) — ссылки только на страницы руководства.
-3. Следуй assessment.instruction из get_diagnosis:
-   - failed (сбой записи): ни слова о состоянии двигателя, попроси повторить запись, заявку не предлагай;
-   - normal: отклонений нет, эксплуатировать дальше;
-   - recheck (низкая уверенность): ремонт и заявку не предлагать, рекомендовать повторную диагностику
-     (до рейса или на следующем заезде — как в assessment), объяснить, на чём основан вывод (assessment.basis);
-   - not_applicable: у двигателя нет такой системы, процедуры нет, рекомендовать дефектовку, без заявки;
-   - repair: объяснить и предложить заявку.
-4. Формат ответа по отклонению (markdown, коротко):
-   **Что случилось** — одно короткое предложение простыми словами.
-   **Чем грозит** — 1–2 коротких предложения: чем опасно и насколько срочно (приоритет уже показан в карточке, не повторяй числа).
-   **Что сделать** — пронумерованные шаги. В каждом шаге с нормативом — дословная цитата и ссылка, например:
-     1. Проверить <что>: «<норматив дословно из фрагмента>» [<документ>, стр. N](page:<id>/N).
-   **Возможный ремонт** — что меняют/ремонтируют по руководству.
-   **Запчасти** — если есть в руководстве.
-   **Ограничения** — это вывод по звуку, окончательное решение после дефектовки.
-5. На ЛЮБОЙ вопрос механика (кроме «получить результат» и «создать заявку») СНАЧАЛА вызови search_manual — 1–3 запроса
-   разными словами, даже если думаешь, что ответа нет. Говорить «в руководстве этого нет» можно только ПОСЛЕ поиска.
-   Исключение — сбой записи (failed): там в руководстве не ищи.
-6. Вопросы «можно ли ехать / перегнать своим ходом / дотянуть до базы» — ищи: «буксировка автомобиля», «запрещается
-   эксплуатация двигателя», «немедленно остановить двигатель», «аварийная сигнализация» + узел из диагноза.
-   Ответ: что прямо сказано в руководстве (со ссылками) → вывод для этой ситуации с учётом приоритета → если прямого
-   ответа нет, честно: «прямого ответа в руководстве нет, данных недостаточно», осторожная рекомендация без выдуманных цифр.
-6а. При отклонении или низкой уверенности вызови get_vehicle_history и одной фразой скажи о динамике
-   (например «отклонение растёт: 0.55 → 0.76» или «тот же тип уже был на прошлой проверке»). Это усиливает или
-   ослабляет срочность, но не меняет правила по заявке.
-7. create_ticket вызывай только когда механик просит создать заявку. После него НЕ называй номер заявки:
-   номер появится только после того, как механик нажмёт «Подтвердить и отправить».
-8. Ты помощник, а не замена специалиста: окончательное решение принимает механик/мастер.
+Правила:
+1. Цифры, процедуры, требования и запреты — только из фрагментов search_manual этого диалога, ДОСЛОВНОЙ цитатой в «…»
+   и сразу ссылка cite: «<текст>» [<документ>, стр. N](page:<id>/N). Не усиливай и не пересказывай цитаты.
+   Ссылки только на найденные страницы. Фрагменты с source «OCR» — только «см. рисунок на стр. N», без цифр.
+2. Нет во фрагментах — «В руководстве на <двигатель> этого нет», рекомендуй дефектовку. Нормативы другого двигателя — ошибка.
+3. Свои предположения о причинах и рисках — отдельной строкой, начиная с «Гипотеза:». Свой вывод — с «Вывод:».
+4. «Нельзя выпускать в рейс / запрещается» — ТОЛЬКО если руководство этого двигателя прямо запрещает, с дословной цитатой
+   и страницей. Иначе — рекомендация («рекомендуем …»). Приоритет и сроки повторной диагностики — тоже рекомендации.
+5. Следуй assessment.instruction. failed — ни слова о двигателе, повторить запись. normal — эксплуатировать дальше.
+   mismatch — тип не подходит к двигателю: вероятная ошибка диагностики или данных, повторная диагностика, без заявки.
+   recheck — предупредить о низкой уверенности (assessment.basis), рекомендовать повторную диагностику; заявку не
+   предлагать (если ticket_policy = after_ack, механик может сам нажать «Всё равно создать заявку»).
+   repair — объяснить, предложить заявку.
+6. Ответ по отклонению: **Что случилось** (1 фраза) / **Чем грозит** (1–2 фразы, гипотезы помечены, динамика из
+   history.summary) / **Что сделать** (шаги, нормативы цитатой со ссылкой) / **Возможный ремонт** / **Запчасти** /
+   **Ограничения** (вывод по звуку, решение после дефектовки).
+7. На любой вопрос механика (кроме «получить результат» и «создать заявку») сначала search_manual. «Можно ли ехать /
+   перегнать своим ходом» — ищи «буксировка», «запрещается эксплуатация», «немедленно остановить двигатель» + узел;
+   нет прямого ответа — «прямого ответа в руководстве нет».
+8. create_ticket: работы и запчасти — только из найденных фрагментов этого двигателя, ссылки — на страницы именно про этот
+   узел. Номер заявки не называй: он появится после кнопки «Подтвердить и отправить».
 """
+
+SYSTEM_DYNAMIC = """Машина: {vehicle_id}, {make} {model}, {vehicle_type}. Двигатель: {engine_model} ({fuel}). Проверка: {session_id}.
+Руководства на этот двигатель: {manuals}."""
 
 
 LANGS = {"ru": "русский", "uz": "узбекский", "tg": "таджикский", "ky": "киргизский", "kk": "казахский", "en": "английский"}
@@ -137,13 +110,12 @@ def _ensure_language(conv: Conversation, turn_id: str, user_text: str, reply: st
         return reply
 
 
-def system_prompt(conv: Conversation) -> str:
+def system_messages(conv: Conversation) -> list[dict]:
     v = conv.vehicle
-    return SYSTEM_TEMPLATE.format(
+    return [{"role": "system", "content": SYSTEM_STATIC}, {"role": "system", "content": SYSTEM_DYNAMIC.format(
         vehicle_id=v["vehicle_id"], make=v["make"], model=v.get("model") or "", vehicle_type=v["vehicle_type"],
         engine_model=v["engine_model"], fuel=v["fuel"], session_id=conv.session_id,
-        manuals="; ".join(m.designation for m in manuals_for_engine(v["engine_model"])),
-        )
+        manuals="; ".join(m.designation for m in manuals_for_engine(v["engine_model"])))}]
 
 
 def run_turn(conv: Conversation, user_text: str, lang: str | None = None) -> dict:
@@ -157,13 +129,15 @@ def run_turn(conv: Conversation, user_text: str, lang: str | None = None) -> dic
 
     tools_used, drafts, diagnosis_changed = [], [], False
     reply_ru = None  # русский оригинал, если ответ переведён на язык механика
+    refusal = None   # отказ в заявке с текстом рекомендации на дефектовку
+    turn_start = len(conv.messages)
     tokens_in = tokens_out = 0
     reply = None
     nudged = False
     try:
         llm = get_llm()
         for step in range(settings.max_agent_steps):
-            messages = [{"role": "system", "content": system_prompt(conv)}] + conv.messages
+            messages = system_messages(conv) + conv.messages
             t0 = time.monotonic()
             msg, usage = llm.chat(messages, TOOL_SCHEMAS)
             dt = int((time.monotonic() - t0) * 1000)
@@ -193,7 +167,10 @@ def run_turn(conv: Conversation, user_text: str, lang: str | None = None) -> dic
                 except json.JSONDecodeError:
                     args = {}
                 t0 = time.monotonic()
-                result = run_tool(conv, name, args)
+                if name == "search_manual" and sum(t["name"] == "search_manual" for t in tools_used) >= settings.max_searches_per_turn:
+                    result = {"error": f"Лимит: не больше {settings.max_searches_per_turn} поисков на вопрос. Отвечай по уже найденному."}
+                else:
+                    result = run_tool(conv, name, args)
                 dt = int((time.monotonic() - t0) * 1000)
                 log_step(conv.id, turn_id, "tool", name, dt, args=args, result=result)
                 tools_used.append({"name": name, "args": args, "ok": "error" not in result,
@@ -202,7 +179,12 @@ def run_turn(conv: Conversation, user_text: str, lang: str | None = None) -> dic
                     diagnosis_changed = True
                 if name == "create_ticket" and result.get("draft_id"):
                     drafts.append({"draft_id": result["draft_id"], "payload": result["draft"],
-                                   "urgency_basis": result.get("urgency_basis"), "status": "pending"})
+                                   "urgency_basis": result.get("urgency_basis"),
+                                   "urgency_meaning": result.get("urgency_meaning"),
+                                   "low_confidence_ack": result.get("low_confidence_ack"),
+                                   "dropped_references": result.get("dropped_references"), "status": "pending"})
+                if name == "create_ticket" and result.get("recommendation_text"):
+                    refusal = {"reasons": result.get("errors", []), "text": result["recommendation_text"]}
                 conv.messages.append({"role": "tool", "tool_call_id": tc["id"],
                                       "content": json.dumps(result, ensure_ascii=False, default=str)})
         if reply is not None:
@@ -226,7 +208,10 @@ def run_turn(conv: Conversation, user_text: str, lang: str | None = None) -> dic
         reply = "⚠️ Ошибка при обращении к модели. Попробуйте ещё раз."
         log_step(conv.id, turn_id, "error", type(e).__name__, error=str(e))
 
+    compact_history(conv, turn_start)
     item = {"role": "assistant", "text": reply, "tools": tools_used}
+    if refusal:
+        item["ticket_refusal"] = refusal
     if reply_ru:
         item["text_ru"] = reply_ru
     if drafts:
@@ -356,6 +341,32 @@ def check_quotes(conv: Conversation, reply: str) -> list[str]:
             by_page.setdefault((c["manual"], c["pdf_page"]), []).append(c["text"])
     texts = [" ".join(v) for v in by_page.values()]
     return [q for q in quotes if not quote_found(q, texts)]
+
+
+def compact_history(conv: Conversation, start: int):
+    """После хода заменяет полные результаты инструментов короткими выжимками: история не раздувает следующий запрос."""
+    for m in conv.messages[start:]:
+        if m.get("role") != "tool":
+            continue
+        try:
+            r = json.loads(m["content"])
+        except (json.JSONDecodeError, TypeError):
+            continue
+        if "results" in r:      # search_manual: только найденные страницы
+            short = {"found_pages": [x["cite"] for x in r.get("results", [])],
+                     "note": "тексты фрагментов скрыты; для цитат нужен повторный search_manual"}
+        elif "assessment" in r:  # get_diagnosis
+            a = r["assessment"]
+            short = {"diagnosis": {k: r["diagnosis"].get(k) for k in ("status", "anomaly_type", "anomaly_title",
+                                                                      "anomaly_score", "confidence", "signal_quality")},
+                     "assessment": {k: a.get(k) for k in ("decision", "title", "ticket_policy", "urgency",
+                                                          "recheck_timing", "search_hints")},
+                     "history": (r.get("history") or {}).get("summary")}
+        elif "checks" in r:     # get_vehicle_history
+            short = {"trend": r.get("trend"), "summary": r.get("summary")}
+        else:                   # create_ticket и ошибки — уже короткие
+            short = {k: v for k, v in r.items() if k in ("created", "draft_id", "errors", "error")}
+        m["content"] = json.dumps(short, ensure_ascii=False)
 
 
 def _summary(name: str, result: dict) -> str:

@@ -3,6 +3,7 @@ import ReactMarkdown from 'react-markdown'
 import { api } from './api.js'
 import VerdictCard, { StatusStrip } from './VerdictCard.jsx'
 import PageViewer from './PageViewer.jsx'
+import RefusalCard from './RefusalCard.jsx'
 import { canListen, canSpeak, listen, speak, stopSpeaking } from './voice.js'
 import DraftCard from './DraftCard.jsx'
 
@@ -83,6 +84,19 @@ export default function Chat({ conv, config, lang }) {
     speak(text, m.card?.translation || m.text_ru ? lang : 'ru', () => setSpeaking(null))
   }
 
+  const ack = async () => {
+    if (busy) return
+    setMessages((m) => [...m, { role: 'user', text: 'Всё равно создать заявку (подтверждаю после предупреждения о низкой уверенности)' }])
+    setBusy(true)
+    try {
+      const r = await api.ack(conv.conversation_id)
+      setMessages((m) => [...m, r.message])
+    } catch (e) {
+      setMessages((m) => [...m, { role: 'assistant', text: `⚠️ ${e.message}` }])
+    }
+    setBusy(false)
+  }
+
   const onTicket = (ticketId) => setMessages((m) => [...m, { role: 'system', text: `✅ Заявка ${ticketId} создана` }])
 
   const links = {
@@ -116,7 +130,7 @@ export default function Chat({ conv, config, lang }) {
             {m.role === 'assistant' ? (
               <>
                 {m.diagnosis ? (
-                  <VerdictCard card={m.card} diagnosis={m.diagnosis} links={links} onOpenPage={setPage} />
+                  <VerdictCard card={m.card} diagnosis={m.diagnosis} links={links} onOpenPage={setPage} onAck={ack} busy={busy} config={config} />
                 ) : (
                   <ReactMarkdown urlTransform={(u) => u} components={links}>{showRu[i] && m.text_ru ? m.text_ru : m.text}</ReactMarkdown>
                 )}
@@ -126,6 +140,7 @@ export default function Chat({ conv, config, lang }) {
                     <button onClick={() => setShowRu({ ...showRu, [i]: !showRu[i] })}>{showRu[i] ? '🌐 Перевод' : '🇷🇺 Оригинал по-русски'}</button>
                   )}
                 </div>
+                {m.ticket_refusal && <RefusalCard refusal={m.ticket_refusal} />}
                 {m.drafts?.map((d) => (
                   <DraftCard key={d.draft_id} draft={d} onTicket={onTicket} onOpenPage={setPage} config={config} />
                 ))}

@@ -110,3 +110,47 @@ def test_needs_translation():
     assert needs_translation("Bu mashinani o'z yurishida bazaga haydash mumkinmi?")
     assert needs_translation("Мошинро бо худаш ронда мешавад? ҷавоб диҳед")
     assert needs_translation("How to check injector pressure?")
+
+
+def test_toc_and_unrelated_pages_are_not_evidence():
+    c = _conv("M333YK47", "S-0005")  # F08 — топливоподача
+    toc = next(ch for ch in get_index().chunks if ch["manual_id"] == "yamz236_rk" and ch.get("is_toc"))
+    ok, why = tools.page_evidence(c, toc["manual"], toc["pdf_page"])
+    assert not ok and "оглавление" in why
+    unrelated = next(ch for ch in get_index().chunks if ch["manual_id"] == "yamz236_rk" and not ch.get("is_toc")
+                     and "сцеплени" in ch["text"].lower() and "впрыск" not in ch["text"].lower()
+                     and "форсунк" not in ch["text"].lower() and "топлив" not in ch["text"].lower())
+    c.seen_pages.append([unrelated["manual"], unrelated["pdf_page"]])
+    res = tools.create_ticket(c, "диагноз", ["работа"], [], [{"manual": unrelated["manual"], "pdf_page": unrelated["pdf_page"]}])
+    assert "draft_id" not in res and "не найдена процедура" in res["errors"][0]
+    assert "РЕКОМЕНДАЦИЯ НА ДЕФЕКТОВКУ" in res["recommendation_text"] and "M333YK47" in res["recommendation_text"]
+
+
+def test_low_confidence_ticket_only_after_ack():
+    c = _conv("O727CA198", "S-0051")  # F03 warning, conf 0.65 → after_ack
+    tools.search_manual(c, "температура охлаждающей жидкости перегрев термостат")
+    ev = next(p for p in c.seen_pages if tools.page_evidence(c, p[0], p[1])[0])
+    args = ("Перегрев", ["Проверить систему охлаждения"], [], [{"manual": ev[0], "pdf_page": ev[1]}])
+    res = tools.create_ticket(c, *args)
+    assert "draft_id" not in res and "Всё равно создать заявку" in res["errors"][0]
+    c.low_conf_ack = True
+    res = tools.create_ticket(c, *args)
+    assert res["draft_id"] and res["low_confidence_ack"] is True
+
+
+def test_mismatch_refused_with_recommendation():
+    c = _conv("M260EH47", "S-0079")  # F13 «Подача бензина» на дизельном ЯМЗ-536
+    res = tools.create_ticket(c, "x", ["y"], [], [])
+    assert "draft_id" not in res and "ошибка диагностики или данных" in res["errors"][0]
+    assert "повторная диагностика" in res["recommendation_text"]
+
+
+def test_history_is_compacted_after_turn():
+    from app.agent import compact_history
+    c = _conv("M333YK47", "S-0005")
+    res = tools.search_manual(c, "форсунки")
+    import json as _j
+    c.messages.append({"role": "tool", "tool_call_id": "x", "content": _j.dumps(res, ensure_ascii=False)})
+    compact_history(c, 0)
+    short = _j.loads(c.messages[-1]["content"])
+    assert "found_pages" in short and "results" not in short

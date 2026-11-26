@@ -10,7 +10,9 @@ from pydantic import BaseModel, Field
 
 from . import db, fleet, services, yandex
 from .agent import run_turn
+from .agent_log import log_step
 from .config import settings
+from .policy import URGENCY_MEANING
 from .fleet_status import fleet_summary
 from .history import vehicle_history
 from .manuals import BY_ID, MANUALS, manual_path, manuals_for_engine
@@ -41,8 +43,9 @@ def health():
 @app.get("/api/config")
 def config():
     return {"low_confidence_threshold": settings.low_confidence_threshold,
+            "no_ticket_confidence_threshold": settings.no_ticket_confidence_threshold,
             "recheck_before_trip_types": settings.recheck_before_trip_types,
-            "high_urgency_types": settings.high_urgency_types,
+            "fault_criticality": settings.fault_criticality, "urgency_meaning": URGENCY_MEANING,
             "high_urgency_score": settings.high_urgency_score, "low_urgency_score": settings.low_urgency_score,
             "fault_types": fleet.fault_types(),
             "manuals": [{"id": m.id, "designation": m.designation, "engines": m.engines} for m in MANUALS]}
@@ -126,6 +129,18 @@ def get_conversation(conversation_id: str):
 def post_message(conversation_id: str, req: MessageRequest):
     conv = _conv(conversation_id)
     return run_turn(conv, req.text.strip(), req.lang)
+
+
+@app.post("/api/conversations/{conversation_id}/ack_low_confidence")
+def ack_low_confidence(conversation_id: str):
+    """Механик сознательно подтвердил заявку после предупреждения о низкой уверенности («Всё равно создать заявку»)."""
+    conv = _conv(conversation_id)
+    if not conv.assessment or conv.assessment.get("ticket_policy") != "after_ack":
+        raise HTTPException(409, "Для этой проверки подтверждение не предусмотрено")
+    conv.low_conf_ack = True
+    conv.save()
+    log_step(conv.id, None, "ack", "low_confidence", decision=conv.assessment.get("decision"))
+    return run_turn(conv, "Я понимаю, что уверенность модели низкая, и всё равно прошу создать заявку на дефектовку.")
 
 
 @app.post("/api/drafts/{draft_id}/confirm")

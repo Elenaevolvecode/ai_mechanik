@@ -192,3 +192,11 @@ button { font: inherit; cursor: pointer; }
 .spark polyline { fill: none; stroke: var(--accent); stroke-width: 2; stroke-linejoin: round; }
 .spark circle { fill: var(--text); }
 .card-box { background: var(--card); border: 1px solid var(--border); border-radius: 14px; }
+
+/* --- заявка: подтверждение при низкой уверенности, отказ --- */
+.small { font-size: 13px; }
+.ack-box { margin-top: 10px; padding: 12px; border-radius: 12px; background: var(--warn); display: flex; flex-direction: column; gap: 8px; font-size: 15px; }
+.ack-btn { min-height: 48px; border-radius: 12px; border: 2px solid var(--warn-b); background: var(--card); color: var(--text); font-size: 16px; font-weight: 700; }
+.refusal { margin-top: 10px; padding: 12px; border-radius: 12px; border: 2px solid var(--gray-b); }
+.refusal ul { padding-left: 20px; margin: 6px 0; }
+.rec-text { white-space: pre-wrap; font-family: inherit; font-size: 14px; background: var(--bg); padding: 10px; border-radius: 8px; margin: 6px 0 10px; }

@@ -41,12 +41,19 @@ class Settings:
     http_timeout: float = float(os.getenv("HTTP_TIMEOUT", "15"))
 
     # Правила агента (основание показывается механику)
-    low_confidence_threshold: float = float(os.getenv("LOW_CONFIDENCE_THRESHOLD", "0.6"))
+    low_confidence_threshold: float = float(os.getenv("LOW_CONFIDENCE_THRESHOLD", "0.6"))       # предупреждение
+    no_ticket_confidence_threshold: float = float(os.getenv("NO_TICKET_CONFIDENCE_THRESHOLD", "0.5"))  # ниже — без заявки
+    # Базовая критичность типов неисправностей (наша логика, основание показывается механику)
+    fault_criticality: dict = dict(x.split(":") for x in _list(
+        "FAULT_CRITICALITY", "F01:medium,F02:high,F03:high,F04:medium,F05:low,F06:low,F07:low,F08:medium,"
+                             "F09:medium,F10:low,F11:low,F12:medium,F13:medium,F14:high"))
     recheck_before_trip_types: list[str] = _list("RECHECK_BEFORE_TRIP_TYPES", "F02,F03")
-    high_urgency_types: list[str] = _list("HIGH_URGENCY_TYPES", "F02,F03,F14")
     high_urgency_score: float = float(os.getenv("HIGH_URGENCY_SCORE", "0.8"))
     low_urgency_score: float = float(os.getenv("LOW_URGENCY_SCORE", "0.6"))
     max_agent_steps: int = int(os.getenv("MAX_AGENT_STEPS", "8"))
+    max_searches_per_turn: int = int(os.getenv("MAX_SEARCHES_PER_TURN", "2"))
+    search_top_k: int = int(os.getenv("SEARCH_TOP_K", "5"))
+    fragment_chars: int = int(os.getenv("FRAGMENT_CHARS", "800"))
 
     # Пути
     manuals_dir: Path = _path("MANUALS_DIR", ROOT / "manuals")

@@ -38,12 +38,16 @@ def test_c1_anomaly_explain_and_ticket():
             return _call("get_diagnosis")
         if last["role"] == "tool" and "assessment" in last["content"]:
             return _call("search_manual", {"query": "форсунка давление начала впрыскивания"}, "c2")
-        if last["role"] == "tool" and '"results"' in last["content"]:
+        if last["role"] == "tool" and '"results"' in last["content"] and not any(
+                m["role"] == "user" and "заявк" in str(m.get("content")) for m in messages):
             r = _last_tool(messages)["results"][0]
             return {"role": "assistant", "content": f"**Что случилось** ... {r['cite']}"}
         if last["role"] == "user" and "заявк" in last["content"]:
-            search = next(json.loads(m["content"]) for m in messages if m["role"] == "tool" and '"results"' in m["content"])
-            r = search["results"][0]
+            # после хода история хранит только выжимки — за текстами фрагментов модель ищет заново
+            return _call("search_manual", {"query": "форсунка давление начала впрыскивания"}, "c2b")
+        if last["role"] == "tool" and '"results"' in last["content"] and any(
+                m["role"] == "user" and "заявк" in str(m.get("content")) for m in messages):
+            r = _last_tool(messages)["results"][0]
             return _call("create_ticket", {"conclusion": "Неисправность топливоподачи",
                                            "operations": ["Проверить форсунки"], "spare_parts": [],
                                            "references": [{"manual": r["manual"], "pdf_page": r["pdf_page"]}]}, "c3")

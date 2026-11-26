@@ -16,38 +16,53 @@ def test_normal():
 
 
 def test_confident_anomaly_medium():
-    a = _a("M333YK47", "S-0005")  # F08, ЯМЗ-236М2, conf 0.73
-    assert a["decision"] == "repair" and a["ticket_allowed"] and a["urgency"] == "medium"
+    a = _a("M333YK47", "S-0005")  # F08 (база medium), ЯМЗ-236М2, conf 0.73, score 0.76
+    assert a["decision"] == "repair" and a["ticket_policy"] == "allowed" and a["urgency"] == "medium"
+    assert "базовая критичность F08: medium" in a["urgency_basis"] and a["urgency_meaning"]
 
 
 def test_high_urgency_by_type():
     a = _a("Y815BM178", "S-0153")  # F14 → high
-    assert a["urgency"] == "high" and "F14" in a["urgency_basis"]
+    assert a["urgency"] == "high" and "F14" in a["urgency_basis"] and "до выпуска" in a["urgency_meaning"]
 
 
-def test_low_confidence_recheck_before_trip():
-    a = _a("O727CA198", "S-0051")  # F03 warning → до рейса
-    assert a["decision"] == "recheck" and a["recheck_before_trip"] is True and not a["ticket_allowed"]
+def test_urgency_bounded_adjustment():
+    from app.policy import urgency_for
+    assert urgency_for("F05", 0.9)[0] == "medium"   # low + 1
+    assert urgency_for("F05", 0.55)[0] == "low"     # не ниже low
+    assert urgency_for("F02", 0.55)[0] == "medium"  # high − 1
+    assert urgency_for("F08", 0.95)[0] == "high"    # medium + 1, не больше одного уровня
+
+
+def test_low_confidence_warning_ticket_after_ack():
+    a = _a("O727CA198", "S-0051")  # F03 warning, conf 0.65 → предупреждение, заявка после подтверждения
+    assert a["decision"] == "recheck" and a["recheck_timing"] == "before_trip" and a["ticket_policy"] == "after_ack"
+
+
+def test_very_low_confidence_no_ticket():
+    a = _a("B332BP98", "S-0158")  # conf 0.49 < 0.50
+    assert a["decision"] == "recheck" and a["ticket_policy"] == "forbidden"
 
 
 def test_low_confidence_recheck_next_visit():
     a = _a("O819CY198", "S-0100")  # F04 warning
-    assert a["decision"] == "recheck" and a["recheck_before_trip"] is False
+    assert a["decision"] == "recheck" and a["recheck_timing"] == "next_visit"
 
 
-def test_petrol_fault_on_diesel_is_not_applicable():
-    assert _a("K354KC98", "S-0087")["decision"] == "not_applicable"  # F12 на ЯМЗ-536
-    assert _a("M260EH47", "S-0079")["decision"] == "not_applicable"  # F13 на ЯМЗ-536
+def test_petrol_fault_on_diesel_is_mismatch():
+    for vid, sid in (("K354KC98", "S-0087"), ("M260EH47", "S-0079")):  # F12, F13 на ЯМЗ-536
+        a = _a(vid, sid)
+        assert a["decision"] == "mismatch" and a["ticket_policy"] == "forbidden" and "ошибка" in a["title"]
 
 
-def test_diesel_fault_on_petrol_is_not_applicable():
-    assert _a("Y652CK98", "S-0132")["decision"] == "not_applicable"  # F08 на ЗМЗ-5234.10
+def test_diesel_fault_on_petrol_is_mismatch():
+    assert _a("Y652CK98", "S-0132")["decision"] == "mismatch"  # F08 на ЗМЗ-5234.10
 
 
 def test_counts_match_data():
     from collections import Counter
     c = Counter(assess(s, v)["decision"] for v in fleet.vehicles() for s in v["sessions"])
-    assert c["failed"] == 15 and c["recheck"] == 17
+    assert c["failed"] == 15 and c["recheck"] == 17 and c["mismatch"] == 3
 
 
 def test_yandex_model_uris():

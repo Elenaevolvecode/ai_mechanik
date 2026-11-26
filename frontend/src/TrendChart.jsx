@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 
 // B2: динамика anomaly_score по проверкам машины (до текущей включительно). Одна серия — легенда не нужна.
-const ICON = { normal: '🟢', repair: '🔴', recheck: '🟡', not_applicable: '🟠', failed: '⚪' }
+const ICON = { normal: '🟢', repair: '🔴', recheck: '🟡', mismatch: '🟠', failed: '⚪' }
 const TREND = { 'рост': '📈 Отклонение растёт', 'снижение': '📉 Отклонение снижается', 'стабильно': '➡️ Без изменений', 'нет данных': 'ℹ️ Мало данных' }
 const W = 320, H = 150, PL = 30, PR = 26, PT = 18, PB = 40
 

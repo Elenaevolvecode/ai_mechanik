@@ -15,7 +15,8 @@ from . import db, fleet, services, yandex
 from .agent_log import log_step
 from .history import vehicle_history
 from .manuals import BY_DESIGNATION, BY_ID, manuals_for_engine
-from .policy import assess
+from .config import settings
+from .policy import UNIT_KEYWORDS, assess
 from .rag import get_index
 
 log = logging.getLogger(__name__)
@@ -85,6 +86,7 @@ class Conversation:
         self.seen_pages: list[list] = s.get("seen_pages", [])   # [[designation, page], ...]
         self.ui: list[dict] = s.get("ui", [])                     # что показываем в чате
         self.lang: str | None = s.get("lang")                     # язык механика (голосовой ввод)
+        self.low_conf_ack: bool = s.get("low_conf_ack", False)    # механик подтвердил заявку при низкой уверенности
 
     @property
     def vehicle(self) -> dict:
@@ -107,7 +109,8 @@ class Conversation:
 
     def state(self) -> dict:
         return {"messages": self.messages, "diagnosis": self.diagnosis, "assessment": self.assessment,
-                "seen_pages": self.seen_pages, "ui": self.ui, "lang": self.lang}
+                "seen_pages": self.seen_pages, "ui": self.ui, "lang": self.lang,
+                "low_conf_ack": self.low_conf_ack}
 
     def save(self):
         db.execute("UPDATE conversations SET state_json = ?, updated_at = ? WHERE conversation_id = ?",
@@ -152,6 +155,18 @@ def needs_translation(query: str) -> bool:
     return cyr / len(letters) < 0.6 or any(c in _NON_RU_CYR for c in letters)
 
 
+def _trim(text: str, query: str, limit: int) -> str:
+    """Обрезает длинный фрагмент до окна вокруг первого слова запроса (экономия токенов)."""
+    if len(text) <= limit:
+        return text
+    from .textproc import tokenize
+    low = text.lower().replace("ё", "е")
+    pos = min((p for p in (low.find(t[:6]) for t in tokenize(query) if len(t) >= 4) if p >= 0), default=0)
+    start = max(0, min(pos - limit // 4, len(text) - limit))
+    cut = text[start:start + limit]
+    return ("…" if start else "") + cut + ("…" if start + limit < len(text) else "")
+
+
 def search_manual(conv: Conversation, query: str) -> dict:
     engine = conv.vehicle["engine_model"]
     original = query
@@ -160,7 +175,9 @@ def search_manual(conv: Conversation, query: str) -> dict:
             query = yandex.translate_to_russian(query)
         except Exception as e:  # без перевода ищем как есть
             log.warning("Перевод запроса не удался: %s", e)
-    results = get_index().search(query, engine, k=6)
+    results = get_index().search(query, engine, k=settings.search_top_k)
+    for r in results:
+        r["text"] = _trim(r["text"], query, settings.fragment_chars)
     for r in results:
         key = [r["manual"], r["pdf_page"]]
         if key not in conv.seen_pages:
@@ -198,19 +215,64 @@ def _plain(text: str) -> str:
     return re.sub(r"\s{2,}", " ", _MD_LINK.sub("", text)).strip(" ;,")
 
 
+def page_evidence(conv: Conversation, manual: str, page: int) -> tuple[bool, str]:
+    """Страница — доказательство для заявки: найдена в этом диалоге, не оглавление, не OCR и прямо про узел этого типа."""
+    a_type = (conv.diagnosis or {}).get("anomaly_type")
+    chunks = [c for c in get_index().chunks if c["manual"] == manual and c["pdf_page"] == page]
+    if not chunks:
+        return False, "страницы нет в индексе"
+    if all(c.get("is_toc") for c in chunks):
+        return False, "это оглавление"
+    text_chunks = [c for c in chunks if not c.get("is_ocr")]
+    if not text_chunks:
+        return False, "текст страницы распознан с картинки, привести дословно нельзя"
+    text = " ".join(c["text"] for c in text_chunks).lower().replace("ё", "е")
+    pat = UNIT_KEYWORDS.get(a_type or "")
+    if pat and not re.search(pat, text):
+        return False, f"на странице не упомянут узел «{fleet.fault_types().get(a_type, a_type)}»"
+    return True, ""
+
+
+def recommendation_text(conv: Conversation, reasons: list[str]) -> str:
+    """Текст рекомендации на дефектовку, который механик может скопировать, если заявку оформить нельзя."""
+    v, d, a = conv.vehicle, conv.diagnosis or {}, conv.assessment or {}
+    checked = next((s["checked_at"][:10] for s in v["sessions"] if s["session_id"] == conv.session_id), "")
+    lines = [
+        "РЕКОМЕНДАЦИЯ НА ДЕФЕКТОВКУ",
+        f"Машина: {v['vehicle_id']} ({v['make']} {v.get('model') or ''}, гаражный {v['garage_no']}), двигатель {v['engine_model']}",
+        f"Проверка: {conv.session_id} от {checked}",
+        f"Результат: {a.get('title', '')}" + (f"; тип {d.get('anomaly_type')} «{d.get('anomaly_title')}»" if d.get("anomaly_type") else ""),
+    ]
+    if d.get("anomaly_score") is not None:
+        lines.append(f"anomaly_score {d['anomaly_score']:.2f}, уверенность {d.get('confidence') or 0:.2f}, запись: {d.get('signal_quality')}")
+    if d.get("description"):
+        lines.append(f"Признаки: {d['description']}")
+    lines.append("Заявка в ТОиР не оформлена: " + "; ".join(reasons))
+    if a.get("decision") in ("recheck", "mismatch", "failed"):
+        lines.append("Рекомендуется: повторная диагностика" + ("; при подтверждении — дефектовка узла специалистом." if a.get("decision") != "failed" else "."))
+    else:
+        lines.append("Рекомендуется: дефектовка узла специалистом.")
+    return "\n".join(lines)
+
+
 def validate_ticket(conv: Conversation, conclusion: str, operations: list, spare_parts: list,
-                    references: list) -> tuple[dict, list[str]]:
-    """Проверка заявки. Возвращает (payload, ошибки). При ошибках заявку не отправляем."""
+                    references: list) -> tuple[dict, list[str], list[str]]:
+    """Проверка заявки. Возвращает (payload, ошибки, отброшенные ссылки). При ошибках заявку не отправляем."""
     errors: list[str] = []
     a, d = conv.assessment, conv.diagnosis
     if not d or not a:
-        return {}, ["Сначала нужно получить результат диагностики (get_diagnosis)."]
-    if d.get("status") != "anomaly":
-        errors.append(f"Статус проверки «{d.get('status')}», а заявка создаётся только при отклонении (anomaly).")
-    elif a["decision"] == "recheck":
-        errors.append("Уверенность модели низкая: по правилам нужна повторная диагностика, а не ремонт. Заявку не создаём.")
-    elif a["decision"] == "not_applicable":
-        errors.append("Тип неисправности не подходит к этому двигателю, процедуры в руководстве нет: нужна дефектовка без заявки.")
+        return {}, ["Сначала нужно получить результат диагностики (get_diagnosis)."], []
+    policy = a.get("ticket_policy")
+    if a["decision"] == "failed":
+        errors.append("Сбой записи: выводов о двигателе нет, нужна повторная запись.")
+    elif d.get("status") != "anomaly":
+        errors.append(f"Статус проверки «{d.get('status')}»: заявка оформляется только при отклонении.")
+    elif a["decision"] == "mismatch":
+        errors.append("Тип неисправности не подходит к двигателю — вероятная ошибка диагностики или данных, нужна повторная диагностика.")
+    elif policy == "forbidden":
+        errors.append(f"Уверенность модели ниже {settings.no_ticket_confidence_threshold:.2f}: заявку не создаём, нужна повторная диагностика.")
+    elif policy == "after_ack" and not conv.low_conf_ack:
+        errors.append("Уверенность модели низкая: заявка возможна только после того, как механик нажмёт «Всё равно создать заявку».")
     conclusion = _plain(conclusion or "")
     operations = [_plain(str(o)) for o in (operations or []) if _plain(str(o))]
     spare_parts = [_plain(str(p)) for p in (spare_parts or []) if _plain(str(p))]
@@ -219,7 +281,7 @@ def validate_ticket(conv: Conversation, conclusion: str, operations: list, spare
     if not operations:
         errors.append("Нет работ (operations).")
     allowed = {m.designation for m in manuals_for_engine(conv.vehicle["engine_model"])}
-    refs, bad = [], []
+    refs, bad, dropped = [], [], []
     for r in references or []:
         manual = _normalize_manual(r.get("manual", "") if isinstance(r, dict) else "")
         try:
@@ -231,30 +293,43 @@ def validate_ticket(conv: Conversation, conclusion: str, operations: list, spare
         elif page is None or [manual, page] not in conv.seen_pages:
             bad.append(f"{manual}, стр. {page}: этой страницы не было среди найденных фрагментов")
         elif {"manual": manual, "pdf_page": page} not in refs:
-            refs.append({"manual": manual, "pdf_page": page})
+            ok, why = page_evidence(conv, manual, page)
+            if ok:
+                refs.append({"manual": manual, "pdf_page": page})
+            else:
+                dropped.append(f"{manual}, стр. {page}: {why}")
     if bad:
         errors.append("Невалидные ссылки: " + "; ".join(bad))
-    if not refs:
-        errors.append("Нет ни одной валидной ссылки на руководство (references).")
+    if not refs and not bad:
+        errors.append(f"В руководстве на {conv.vehicle['engine_model']} не найдена процедура проверки или ремонта этого узла"
+                      + (f" (не годятся: {'; '.join(dropped)})" if dropped else ""))
     payload = {
         "vehicle_id": conv.vehicle_id, "session_id": conv.session_id, "anomaly_type": d.get("anomaly_type"),
         "conclusion": conclusion, "urgency": a.get("urgency"), "operations": operations,
         "spare_parts": spare_parts, "references": refs,
     }
-    return payload, errors
+    return payload, errors, dropped
 
 
 def create_ticket(conv: Conversation, conclusion: str, operations: list, spare_parts: list, references: list) -> dict:
-    payload, errors = validate_ticket(conv, conclusion, operations, spare_parts, references)
+    payload, errors, dropped = validate_ticket(conv, conclusion, operations, spare_parts, references)
     if errors:
-        return {"created": False, "errors": errors,
-                "note": "Заявка не подготовлена. Объясни механику причину простыми словами."}
+        fixable = any(e.startswith(("Невалидные ссылки", "Пустой диагноз", "Нет работ")) for e in errors)
+        out = {"created": False, "errors": errors,
+               "note": ("Заявка не подготовлена. Исправь ссылки/работы по результатам search_manual и вызови снова."
+                        if fixable else "Заявка не подготовлена. Коротко объясни механику причину; текст рекомендации на "
+                                        "дефектовку показан механику отдельно, не переписывай его.")}
+        if not fixable:
+            out["recommendation_text"] = recommendation_text(conv, errors)
+        return out
     draft_id = "D-" + uuid.uuid4().hex[:10]
     db.execute("INSERT INTO drafts(draft_id, created_at, conversation_id, vehicle_id, session_id, payload_json, "
                "urgency_basis, status) VALUES (?,?,?,?,?,?,?, 'pending')",
                (draft_id, db.now(), conv.id, conv.vehicle_id, conv.session_id, db.dumps(payload),
                 conv.assessment.get("urgency_basis")))
     return {"created": False, "draft_id": draft_id, "draft": payload, "urgency_basis": conv.assessment.get("urgency_basis"),
+            "urgency_meaning": conv.assessment.get("urgency_meaning"), "dropped_references": dropped,
+            "low_confidence_ack": bool(conv.low_conf_ack),
             "note": ("Черновик показан механику с кнопкой «Подтвердить и отправить». В ТОиР он ещё НЕ отправлен. "
                      "Коротко скажи механику проверить черновик и нажать кнопку. Номер заявки не выдумывай.")}
 
@@ -278,7 +353,7 @@ def submit_draft(draft_id: str) -> dict:
         raise ToolError(f"Черновик в статусе {d['status']}, отправить нельзя")
     conv = Conversation.load(d["conversation_id"])
     p = json.loads(d["payload_json"])
-    payload, errors = validate_ticket(conv, p["conclusion"], p["operations"], p["spare_parts"], p["references"])
+    payload, errors, _ = validate_ticket(conv, p["conclusion"], p["operations"], p["spare_parts"], p["references"])
     if errors:
         raise ToolError("; ".join(errors))
     resp = services.create_ticket(payload)

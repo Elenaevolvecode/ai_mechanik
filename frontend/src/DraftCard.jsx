@@ -28,9 +28,12 @@ export default function DraftCard({ draft, onTicket, onOpenPage, config }) {
         <dt>Машина / проверка</dt><dd>{p.vehicle_id} / {p.session_id}</dd>
         <dt>Тип отклонения</dt><dd>{p.anomaly_type}</dd>
         <dt>Диагноз</dt><dd>{p.conclusion}</dd>
-        <dt>Приоритет</dt><dd><b>{URG[p.urgency]}</b>{draft.urgency_basis ? ` — ${draft.urgency_basis}` : ''}</dd>
+        <dt>Приоритет</dt><dd><b>{URG[p.urgency]}</b>{draft.urgency_meaning ? ` — ${draft.urgency_meaning}` : ''}
+          {draft.urgency_basis && <div className="muted small">{draft.urgency_basis}</div>}</dd>
+        {draft.low_confidence_ack && <><dt>Внимание</dt><dd>⚠️ Уверенность модели низкая — заявка создана по решению механика после предупреждения</dd></>}
         <dt>Работы</dt><dd><ol>{p.operations.map((o, i) => <li key={i}>{o}</li>)}</ol></dd>
         <dt>Запчасти</dt><dd>{p.spare_parts.length ? <ul>{p.spare_parts.map((o, i) => <li key={i}>{o}</li>)}</ul> : '—'}</dd>
+        {draft.dropped_references?.length > 0 && <><dt>Не включены как доказательство</dt><dd className="muted small">{draft.dropped_references.join('; ')}</dd></>}
         <dt>Источники</dt>
         <dd>
           {p.references.map((r, i) => (

@@ -6,7 +6,7 @@ export const DECISION = {
   normal: { cls: 'ok', icon: '🟢', short: 'Норма' },
   repair: { cls: 'bad', icon: '🔴', short: 'Нужен ремонт' },
   recheck: { cls: 'warn', icon: '🟡', short: 'Повторить диагностику' },
-  not_applicable: { cls: 'warn', icon: '🟠', short: 'Нужна дефектовка' },
+  mismatch: { cls: 'warn', icon: '🟠', short: 'Вероятная ошибка данных' },
   failed: { cls: 'gray', icon: '⚪', short: 'Повторить запись' },
 }
 const URG = { high: 'высокий', medium: 'средний', low: 'низкий' }
@@ -19,7 +19,7 @@ const BLOCKS = [
   ['todo', '🛠', 'Что сделать'],
 ]
 
-export default function VerdictCard({ card, diagnosis, links, onOpenPage }) {
+export default function VerdictCard({ card, diagnosis, links, onOpenPage, onAck, busy, config }) {
   const { result: d, assessment: a } = diagnosis
   const s = DECISION[a.decision] || DECISION.failed
   const sec = card?.sections || {}
@@ -37,11 +37,16 @@ export default function VerdictCard({ card, diagnosis, links, onOpenPage }) {
             <span>Запись <b>{QUALITY[d.signal_quality]}</b></span>
           </div>
         )}
-        {a.urgency && (
-          <div className="verdict-urg">Приоритет: <b className={'urg ' + a.urgency}>{URG[a.urgency]}</b> — {a.urgency_basis}</div>
+        {a.urgency && a.decision === 'repair' && (
+          <div className="verdict-urg">Приоритет: <b className={'urg ' + a.urgency}>{URG[a.urgency]}</b> — {a.urgency_meaning}
+            <div className="muted small">{a.urgency_basis}</div></div>
         )}
-        {a.recheck_before_trip != null && (
-          <div className="verdict-urg"><b>{a.recheck_before_trip ? '⛔ Повторная диагностика ДО выпуска в рейс' : '✅ Можно в рейс, перепроверить на следующем заезде'}</b></div>
+        {a.recheck_timing && (
+          <div className="verdict-urg"><b>Рекомендуем повторную диагностику {a.recheck_timing === 'before_trip' ? 'до выпуска в рейс' : 'на следующем заезде'}</b></div>
+        )}
+        {(a.decision === 'recheck' || a.decision === 'repair') && a.thresholds && (
+          <div className="muted small">Пороги уверенности: ниже {a.thresholds.warning} — предупреждение и повторная диагностика,
+            ниже {a.thresholds.no_ticket} — заявка не создаётся.</div>
         )}
       </div>
 
@@ -82,6 +87,13 @@ export default function VerdictCard({ card, diagnosis, links, onOpenPage }) {
             {sec.repair && <><h4>Возможный ремонт</h4>{md(sec.repair)}</>}
             {sec.limits && <><h4>Ограничения</h4>{md(sec.limits)}</>}
           </details>
+        )}
+        {a.ticket_policy === 'after_ack' && onAck && (
+          <div className="ack-box">
+            <div>⚠️ Уверенность модели низкая. Рекомендуем сначала повторную диагностику. Если вы всё же уверены, что нужна дефектовка:</div>
+            <button className="ack-btn" disabled={busy} onClick={onAck}>Всё равно создать заявку</button>
+            {a.urgency && <div className="muted small">Приоритет заявки будет: {URG[a.urgency]} — {a.urgency_meaning}</div>}
+          </div>
         )}
         <details className="vmore">
           <summary>На чём основан вывод</summary>
