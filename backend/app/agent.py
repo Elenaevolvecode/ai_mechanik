@@ -195,7 +195,7 @@ def run_turn(conv: Conversation, user_text: str, lang: str | None = None) -> dic
         for step in range(settings.max_agent_steps):
             messages = system_messages(conv) + conv.messages
             t0 = time.monotonic()
-            msg, usage = llm.chat(messages, TOOL_SCHEMAS)
+            msg, usage = llm.chat(messages, available_tools(conv, tools_used))
             dt = int((time.monotonic() - t0) * 1000)
             tokens_in += usage.get("tokens_in") or 0
             tokens_out += usage.get("tokens_out") or 0
@@ -409,6 +409,17 @@ def check_quotes(conv: Conversation, reply: str) -> list[str]:
             by_page.setdefault((c["manual"], c["pdf_page"]), []).append(c["text"])
     texts = [" ".join(v) for v in by_page.values()]
     return [q for q in quotes if not quote_found(q, texts)]
+
+
+def available_tools(conv: Conversation, tools_used: list) -> list[dict]:
+    """Инструменты, которые имеет смысл предлагать модели сейчас: без исчерпанного поиска и повторной диагностики."""
+    done_q = sum(len(t["args"].get("queries") or [t["args"].get("query")]) for t in tools_used if t["name"] == "search_manual")
+    skip = set()
+    if done_q >= settings.max_searches_per_turn:
+        skip.add("search_manual")   # лимит поиска в этом ходе исчерпан — не тратим вызов на отказ
+    if conv.diagnosis:
+        skip.add("get_diagnosis")   # результат этой проверки уже получен: повторный вызов вернёт то же
+    return [t for t in TOOL_SCHEMAS if t["function"]["name"] not in skip]
 
 
 def compact_history(conv: Conversation, start: int):
