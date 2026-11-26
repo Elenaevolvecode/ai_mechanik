@@ -77,7 +77,7 @@ def assess(diag: dict, vehicle: dict) -> dict:
            "thresholds": {"warning": warn_thr, "no_ticket": block_thr}}
 
     if status == "check_failed" or quality == "bad":
-        basis.append("Запись непригодна (status = check_failed или signal_quality = bad): выводов о двигателе нет, заявки нет.")
+        basis.append("Запись звука непригодна: выводов о двигателе нет, заявки нет — нужно повторить запись.")
         res["decision"] = "failed"
         res["instruction"] = ("ВЫВОДОВ О ДВИГАТЕЛЕ НЕ ДЕЛАТЬ. Сообщить, что запись не удалась, попросить повторить запись звука "
                               "на посту. Заявку не создавать, в руководстве не искать.")
@@ -88,7 +88,7 @@ def assess(diag: dict, vehicle: dict) -> dict:
     else:
         need_fuel = FUEL_SPECIFIC.get(a_type)
         if need_fuel and vehicle.get("fuel") != need_fuel:
-            basis.append(f"Тип {a_type} «{fault_types().get(a_type, '')}» относится к двигателям на топливе «{need_fuel}», а "
+            basis.append(f"Неисправность «{fault_types().get(a_type, '')}» бывает только у двигателей на топливе «{need_fuel}», а "
                          f"{vehicle['engine_model']} работает на топливе «{vehicle.get('fuel')}»: такой системы на двигателе нет.")
             basis.append("Вероятна ошибка диагностики или данных — нужна повторная диагностика, заявка не оформляется.")
             res["decision"] = "mismatch"
@@ -101,14 +101,14 @@ def assess(diag: dict, vehicle: dict) -> dict:
             low = quality == "warning" or (conf is not None and conf < warn_thr)
             if low:
                 if quality == "warning":
-                    basis.append("Запись с помехами (signal_quality = warning): уверенность модели снижена.")
+                    basis.append("Запись звука с помехами — уверенность модели снижена.")
                 if conf is not None and conf < warn_thr:
-                    basis.append(f"Уверенность модели {conf:.2f} ниже порога предупреждения {warn_thr:.2f}.")
+                    basis.append(f"Уверенность модели {conf * 100:.0f} % — ниже порога {warn_thr * 100:.0f} %.")
                 before = a_type in settings.recheck_before_trip_types
                 res["recheck_timing"] = "before_trip" if before else "next_visit"
                 basis.append("Рекомендуем повторную диагностику " + ("до выпуска в рейс." if before else "на следующем заезде."))
                 if conf is not None and conf < block_thr:
-                    basis.append(f"Уверенность ниже {block_thr:.2f}: заявку не создаём, только повторная диагностика.")
+                    basis.append(f"Уверенность ниже {block_thr * 100:.0f} %: заявку не создаём, только повторная диагностика.")
                     res["ticket_policy"] = "forbidden"
                 else:
                     basis.append("Заявку можно создать, только если механик сознательно подтвердит её после этого предупреждения.")
@@ -118,7 +118,7 @@ def assess(diag: dict, vehicle: dict) -> dict:
                                       "диагностику (сроки — recheck_timing, это рекомендация, не запрет). Заявку самому не "
                                       "предлагать. Одной фразой — динамика из history.summary.")
             else:
-                basis.append(f"Уверенное отклонение: confidence {conf:.2f} ≥ {warn_thr:.2f}, запись без помех.")
+                basis.append(f"Уверенное отклонение: уверенность модели {conf * 100:.0f} % (порог {warn_thr * 100:.0f} %), запись без помех.")
                 res.update(decision="repair", ticket_policy="allowed", ticket_allowed=True)
                 res["instruction"] = ("Сразу вызови search_manual с двумя запросами из search_hints (queries — это узел этой "
                                       "неисправности). По найденному: что "
@@ -129,19 +129,26 @@ def assess(diag: dict, vehicle: dict) -> dict:
     return res
 
 
+_LEVEL_RU = {"low": "низкий", "medium": "средний", "high": "высокий"}
+_CRIT_RU = {"low": "низкая", "medium": "средняя", "high": "высокая"}
+
+
 def urgency_for(a_type: str | None, score: float | None) -> tuple[str, str]:
-    """Приоритет = базовая критичность типа + поправка по anomaly_score не больше чем на один уровень."""
+    """Приоритет = базовая критичность типа + поправка по силе отклонения не больше чем на один уровень.
+    Основание — понятным механику русским языком (без кодов и английских названий полей)."""
     s = score or 0
     base = settings.fault_criticality.get(a_type or "", "medium")
     lvl = _LEVELS.index(base)
-    parts = [f"базовая критичность {a_type}: {base}"]
+    title = fault_types().get(a_type or "", "неисправность")
+    parts = [f"«{title}» — {_CRIT_RU[base]} критичность"]
+    pct = f"{s * 100:.0f} %"
     if s >= settings.high_urgency_score and lvl < 2:
         lvl += 1
-        parts.append(f"anomaly_score {s:.2f} ≥ {settings.high_urgency_score:.2f}: +1 уровень")
+        parts.append(f"отклонение {pct} — сильное, приоритет повышен на уровень")
     elif s < settings.low_urgency_score and lvl > 0:
         lvl -= 1
-        parts.append(f"anomaly_score {s:.2f} < {settings.low_urgency_score:.2f}: −1 уровень")
+        parts.append(f"отклонение {pct} — слабое, приоритет понижен на уровень")
     else:
-        parts.append(f"anomaly_score {s:.2f}: без поправки")
+        parts.append(f"отклонение {pct} — без поправки")
     level = _LEVELS[lvl]
-    return level, "; ".join(parts) + f" → {level} ({URGENCY_MEANING[level]})"
+    return level, "; ".join(parts) + f" → {_LEVEL_RU[level]} приоритет"

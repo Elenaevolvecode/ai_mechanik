@@ -38,3 +38,32 @@ def tokenize(text: str) -> list[str]:
         else:
             out.append(_ru.stemWord(t))
     return out
+
+
+# Синонимы технических терминов для поискового запроса (основы после стемминга): запрос «момент затяжки» находит и
+# «Мкр=135 Н·м», «впрыск» — и «впрыскивание», «форсунка» — и «распылитель». Добавляются только к запросу, не к индексу.
+_SYN_GROUPS = [
+    ["впрыск", "впрыскиван", "впрыскив", "подач"],
+    ["форсунк", "распылител"],
+    ["затяжк", "затянут", "затягива", "мкр", "доверн", "крутящ"],
+    ["зазор", "щуп"],
+    ["клапан", "клапанн"],
+    ["аварийн", "сигнализатор", "сигнал"],
+    ["тнвд", "топливн", "насос"],
+    ["опережен", "угол"],
+    ["перегрев", "охлажда"],
+    ["свеч", "электрод"],
+]
+_SYN = {}
+for g in _SYN_GROUPS:
+    for t in g:
+        _SYN.setdefault(t, set()).update(x for x in g if x != t)
+
+
+def expand_query_tokens(tokens: list[str]) -> list[str]:
+    out = list(tokens)
+    for t in tokens:
+        for key, syns in _SYN.items():
+            if t.startswith(key) or key.startswith(t) and len(t) >= 4:
+                out += [x for x in syns if x not in out]
+    return out

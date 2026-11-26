@@ -18,12 +18,12 @@ def test_normal():
 def test_confident_anomaly_medium():
     a = _a("M333YK47", "S-0005")  # F08 (база medium), ЯМЗ-236М2, conf 0.73, score 0.76
     assert a["decision"] == "repair" and a["ticket_policy"] == "allowed" and a["urgency"] == "medium"
-    assert "базовая критичность F08: medium" in a["urgency_basis"] and a["urgency_meaning"]
+    assert "средняя критичность" in a["urgency_basis"] and "anomaly_score" not in a["urgency_basis"] and a["urgency_meaning"]
 
 
 def test_high_urgency_by_type():
     a = _a("Y815BM178", "S-0153")  # F14 → high
-    assert a["urgency"] == "high" and "F14" in a["urgency_basis"] and "до выпуска" in a["urgency_meaning"]
+    assert a["urgency"] == "high" and "Цепь ГРМ" in a["urgency_basis"] and "до выпуска" in a["urgency_meaning"]
 
 
 def test_urgency_bounded_adjustment():
@@ -78,3 +78,14 @@ def test_yandex_model_uris():
         assert yandex.chat_model_uri() == "gpt://other/yandexgpt/latest"
     finally:
         settings.yandex_folder_id, settings.yandex_chat_model = old
+
+
+
+def test_no_english_codes_in_basis():
+    import re
+    from app import fleet
+    for v in fleet.vehicles():
+        for sess in v["sessions"]:
+            a = assess(sess, v)
+            text = " ".join(a["basis"]) + " " + (a["urgency_basis"] or "")
+            assert not re.search(r"anomaly_score|confidence|signal_quality|status =|\bmedium\b|\bhigh\b|\blow\b", text), text

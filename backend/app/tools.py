@@ -154,16 +154,26 @@ def needs_translation(query: str) -> bool:
     return cyr / len(letters) < 0.6 or any(c in _NON_RU_CYR for c in letters)
 
 
+_NUMERIC = re.compile(r"\d+(?:[.,]\d+)?\s*(?:[-–+±]\s*\d+(?:[.,]\d+)?)?\s*(?:МПа|кПа|кгс|Н·?м|Н\*м|мм|°|град|мин|об/мин|л|%)",
+                      re.IGNORECASE)
+
+
 def _trim(text: str, query: str, limit: int) -> str:
-    """Обрезает длинный фрагмент до окна вокруг первого слова запроса (экономия токенов)."""
+    """Обрезает длинный фрагмент до окна, где больше всего слов запроса и нормативов (числа с единицами).
+    Раньше окно бралось вокруг первого слова запроса — и норматив в конце страницы терялся."""
     if len(text) <= limit:
         return text
     from .textproc import tokenize
+    stems = {t[:5] for t in tokenize(query) if len(t) >= 4 and not t[0].isdigit()}
     low = text.lower().replace("ё", "е")
-    pos = min((p for p in (low.find(t[:6]) for t in tokenize(query) if len(t) >= 4) if p >= 0), default=0)
-    start = max(0, min(pos - limit // 4, len(text) - limit))
-    cut = text[start:start + limit]
-    return ("…" if start else "") + cut + ("…" if start + limit < len(text) else "")
+    best, best_start = -1.0, 0
+    for start in range(0, max(1, len(text) - limit) + 1, 40):
+        win = low[start:start + limit]
+        score = sum(1 for st in stems if st in win) + 0.5 * min(3, len(_NUMERIC.findall(text[start:start + limit])))
+        if score > best:
+            best, best_start = score, start
+    cut = text[best_start:best_start + limit]
+    return ("…" if best_start else "") + cut + ("…" if best_start + limit < len(text) else "")
 
 
 _SENT = re.compile(r"(?<=[.;])\s+|\n{2,}")
@@ -223,18 +233,17 @@ def search_manual(conv: Conversation, queries: list | None = None, query: str | 
                 log.warning("Перевод запроса не удался: %s", e)
         per_query.append((q_ru, get_index().search(q_ru, engine, k=settings.search_top_k)))
     candidates, seen = [], set()
-    for i in range(settings.search_top_k):          # по очереди лучшие из каждого запроса
+    for i in range(max((len(res) for _, res in per_query), default=0)):  # по очереди лучшие из каждого запроса
         for q_ru, res in per_query:
             if i < len(res) and (res[i]["manual"], res[i]["pdf_page"]) not in seen:
                 seen.add((res[i]["manual"], res[i]["pdf_page"]))
                 candidates.append((q_ru, res[i]))
-    # лучшая страница каждого руководства (РЭ и РК) остаётся в выдаче при обрезке — чтобы расхождения были видны
-    firsts = []
-    for q_ru, r in candidates:
-        if r["manual"] not in {x[1]["manual"] for x in firsts}:
-            firsts.append((q_ru, r))
-    keep = firsts + [c for c in candidates if c not in firsts]
-    keep = sorted(keep[:max(settings.search_max_pages, len(firsts))], key=candidates.index)
+    # сначала лучшие страницы по рейтингу; если второго руководства (РЭ/РК) в выдаче нет — его лучшая страница
+    # добавляется на последнее место, чтобы расхождения между документами были видны, но не вытесняли главное
+    keep = candidates[:settings.search_max_pages]
+    for q_ru, r in candidates[settings.search_max_pages:]:
+        if r["manual"] not in {x[1]["manual"] for x in keep}:
+            keep = keep[:-1] + [(q_ru, r)] if len(keep) >= settings.search_max_pages else keep + [(q_ru, r)]
     results = [{**r, "text": _trim(r["text"], q_ru, settings.fragment_chars)} for q_ru, r in keep]
     for r in results:
         key = [r["manual"], r["pdf_page"]]

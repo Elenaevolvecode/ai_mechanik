@@ -16,13 +16,14 @@ def vehicle_status(v: dict) -> dict:
     a = assess(last, v)
     if decision == "repair":
         status = "quarantine" if a["urgency"] == "high" else "attention"
-        reason = f"Отклонение {title}, балл {score:.2f} — приоритет {a['urgency']}: {a['urgency_meaning']}"
+        lvl = {"low": "низкий", "medium": "средний", "high": "высокий"}[a["urgency"]]
+        reason = f"{c['anomaly_title']}: отклонение {score * 100:.0f} % — приоритет {lvl}, {a['urgency_meaning']}"
     elif decision == "recheck":
         status = "attention"
-        reason = (f"Низкая уверенность: {title} — рекомендуем повторную диагностику "
+        reason = (f"Низкая уверенность: {c['anomaly_title']} — рекомендуем повторную диагностику "
                   + ("до выпуска в рейс" if a["recheck_timing"] == "before_trip" else "на следующем заезде"))
     elif decision == "mismatch":
-        status, reason = "attention", f"{title}: тип не подходит к двигателю — вероятная ошибка данных, повторить диагностику"
+        status, reason = "attention", f"«{c['anomaly_title']}» не подходит к двигателю — вероятная ошибка данных, повторить диагностику"
     elif decision == "failed":
         status, reason = "attention", "Сбой записи — повторить запись"
     else:
@@ -30,7 +31,7 @@ def vehicle_status(v: dict) -> dict:
     if h["trend"] == "рост" and status != "ok":
         reason += "; отклонение растёт"
     if h["repeated_type_sessions"] and status != "ok":
-        reason += "; тип повторяется"
+        reason += "; неисправность повторяется"
     return {**fleet.vehicle_card(v), "status": status, "status_title": TITLES[status], "reason": reason,
             "last_session_id": last["session_id"], "last_checked_at": last["checked_at"], "decision": decision,
             "anomaly_type": a_type, "anomaly_score": score, "trend": h["trend"],

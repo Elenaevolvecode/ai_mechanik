@@ -12,7 +12,7 @@ from rank_bm25 import BM25Okapi
 from . import yandex
 from .config import settings
 from .manuals import BY_ID, manuals_for_engine
-from .textproc import tokenize
+from .textproc import expand_query_tokens, tokenize
 
 log = logging.getLogger(__name__)
 
@@ -52,7 +52,7 @@ class ManualIndex:
 
     # --- поиск ---
     def _bm25(self, query: str, manual_ids: list[str], k: int) -> list[int]:
-        q = tokenize(query)
+        q = expand_query_tokens(tokenize(query))  # + синонимы технических терминов
         if not q:
             return []
         scored = []
@@ -82,6 +82,22 @@ class ManualIndex:
         top = np.argsort(-sims)[:k]
         return [int(i) for i in top if sims[i] > 0]
 
+    def _page_chunks(self, key: tuple) -> list[dict]:
+        if not hasattr(self, "_by_page"):
+            self._by_page = {}
+            for c in self.chunks:
+                self._by_page.setdefault((c["manual_id"], c["pdf_page"]), []).append(c)
+        return self._by_page.get(key, [])
+
+    def _same_section(self, a: tuple, b: tuple) -> bool:
+        """Следующая страница начинается тем же заголовком раздела (продолжение процедуры)."""
+        ca, cb = self._page_chunks(a), self._page_chunks(b)
+        if not ca or not cb:
+            return False
+        head = lambda c: c[0]["text"].strip().split("\n")[0].strip().lower()  # noqa: E731
+        ha, hb = head(ca), head(cb)
+        return len(ha) >= 15 and ha == hb
+
     def search(self, query: str, engine_model: str, k: int = 6) -> list[dict]:
         manual_ids = [m.id for m in manuals_for_engine(engine_model)]
         if not manual_ids:
@@ -101,20 +117,27 @@ class ManualIndex:
                     all_pages[key]["parts"].append(c["text"])
                 continue
             all_pages[key] = {"chunk": c, "parts": [c["text"]], "score": rrf[i]}
-        # Если у двигателя несколько руководств (РЭ и РК), в выдачу обязательно попадают лучшие страницы каждого:
-        # так расхождения между документами оказываются в контексте модели, а не теряются за рейтингом.
+        # Сначала лучшие страницы по общему рейтингу. Если какого-то из руководств двигателя (РЭ/РК) среди них нет,
+        # его лучшая страница занимает последнее место — расхождения между документами попадают в контекст,
+        # но самые релевантные страницы не вытесняются.
         ranked = list(all_pages)  # уже по убыванию релевантности
-        present = {m for m, _ in ranked}
-        quota = 2 if k >= 2 * max(1, len(present)) else 1
-        chosen: list[tuple] = []
+        chosen = ranked[:k]
         for mid in manual_ids:
-            chosen += [key for key in ranked if key[0] == mid][:quota]
-        for key in ranked:
-            if len(chosen) >= k:
-                break
-            if key not in chosen:
-                chosen.append(key)
-        chosen = sorted(chosen[:max(k, len(present))], key=ranked.index)
+            if not any(key[0] == mid for key in chosen):
+                extra = next((key for key in ranked if key[0] == mid), None)
+                if extra:
+                    chosen = (chosen[:-1] if len(chosen) >= k else chosen) + [extra]
+        # Процедура, продолжающаяся на следующей странице с тем же заголовком (часто в РК ЯМЗ-536: нормативы
+        # стоят на следующей странице) — следующая страница идёт в выдачу сразу за первой (не больше двух сверх k).
+        extras = 0
+        for key in list(chosen):
+            nxt = (key[0], key[1] + 1)
+            if nxt not in chosen and extras < 2 and self._same_section(key, nxt):
+                extras += 1
+                chosen.insert(chosen.index(key) + 1, nxt)
+                if nxt not in all_pages:
+                    first = self._page_chunks(nxt)
+                    all_pages[nxt] = {"chunk": first[0], "parts": [c["text"] for c in first[:2]], "score": 0.0}
         out = []
         for (mid, page), v in ((key, all_pages[key]) for key in chosen):
             m = BY_ID[mid]

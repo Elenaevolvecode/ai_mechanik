@@ -57,8 +57,8 @@ class Settings:
     max_agent_steps: int = int(os.getenv("MAX_AGENT_STEPS", "8"))
     max_searches_per_turn: int = int(os.getenv("MAX_SEARCHES_PER_TURN", "2"))
     search_top_k: int = int(os.getenv("SEARCH_TOP_K", "4"))
-    fragment_chars: int = int(os.getenv("FRAGMENT_CHARS", "600"))
-    search_max_pages: int = int(os.getenv("SEARCH_MAX_PAGES", "5"))   # страниц на вызов поиска (по 1–2 запросам)
+    fragment_chars: int = int(os.getenv("FRAGMENT_CHARS", "700"))
+    search_max_pages: int = int(os.getenv("SEARCH_MAX_PAGES", "6"))   # страниц на вызов поиска (по 1–2 запросам)
 
     # Пути
     manuals_dir: Path = _path("MANUALS_DIR", ROOT / "manuals")
