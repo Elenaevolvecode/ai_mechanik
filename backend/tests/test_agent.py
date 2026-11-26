@@ -130,3 +130,20 @@ def test_reopen_same_check_served_from_cache():
     r = agent.run_turn(c2, "Получить результат диагностики")
     assert calls["n"] == n_after_first and r["message"].get("cached") and r["tokens_in"] == 0
     assert Conversation.load(c2.id).assessment["decision"] == "normal"
+
+
+def test_warmup_fills_answer_cache(monkeypatch):
+    from app import warmup as w
+
+    def script(messages):
+        last = messages[-1]
+        if last["role"] == "user":
+            return _call("get_diagnosis")
+        return {"role": "assistant", "content": "Готово."}
+
+    agent.set_llm(ScriptedLLM(script))
+    monkeypatch.setattr(w, "warm_model", lambda: {"skipped": True})
+    monkeypatch.setattr(w, "DEMO_CHECKS", [("P456AT178", "S-0001")])
+    first = w.warmup()
+    second = w.warmup()
+    assert not first["checks"][0].get("cached") and second["checks"][0]["cached"] is True

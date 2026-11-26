@@ -30,6 +30,7 @@ class Settings:
     yandex_translate_model: str = os.getenv("YANDEX_TRANSLATE_MODEL", "aliceai-llm-flash/latest")
     # reasoning_effort для модели агента: "none" отключает скрытые размышления у Qwen (экономия выходных токенов)
     llm_reasoning_effort: str = os.getenv("LLM_REASONING_EFFORT", "none")
+    admin_token: str = os.getenv("ADMIN_TOKEN", "")              # защита /api/admin/warmup на стенде
     answer_cache: bool = os.getenv("ANSWER_CACHE", "1") == "1"   # повтор той же проверки — ответ из БД
     # Мультимодальная модель для OCR страниц-картинок (проверено 27.11: qwen3.6 читает изображения)
     yandex_vision_model: str = os.getenv("YANDEX_VISION_MODEL", "qwen3.6-35b-a3b/latest")

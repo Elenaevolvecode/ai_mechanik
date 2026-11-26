@@ -56,6 +56,10 @@ cp .env.example .env               # Windows: copy .env.example .env — и вп
 
 Docker-образ (`Dockerfile`) и `deploy/docker-compose.yml`: приложение, заглушки заказчика и Caddy с автоматическим HTTPS (адрес вида `https://<IP>.sslip.io`, HTTPS нужен для голосового ввода). PDF руководств скачиваются на сервер из приватного репозитория, индекс строится на сервере — в образ и репозиторий не попадают. Установка на чистый Ubuntu одной командой — `deploy/install.sh`, обновление — `deploy/update.sh`. Пошагово для Timeweb Cloud и Yandex Cloud — [docs/ДЕПЛОЙ.md](docs/ДЕПЛОЙ.md).
 
+## Прогрев перед демо
+
+`POST /api/admin/warmup` или кнопка «🔥 Прогрев перед демо» на панели главного механика: индекс в память, кэш промпта у модели, ответы для демо-проверок в кэш ответов (`backend/app/warmup.py: DEMO_CHECKS`), рендер страниц PDF. Первый запуск ≈ 5 ₽ / 15 с, повторный — 0 ₽ / 0,5 с. Защита на стенде — `ADMIN_TOKEN` в `.env`.
+
 ## Модели и стоимость
 
 По умолчанию агент работает на **Qwen 3.6 35B** (`qwen3.6-35b-a3b/latest`, без скрытых размышлений), перевод — **Alice AI LLM Flash**, эмбеддинги — `text-search-doc/query`. На 14 сценариях и ловушках Qwen проходит всё за ~1,3 ₽ в среднем на сценарий (С1 ≈ 2,3 ₽, С2 ≈ 2,3 ₽, С3 ≈ 0,7 ₽; цены из детализации Yandex Cloud); YandexGPT 5.1 тоже проходит всё, но ~5,9 ₽ — переключается одной строкой `YANDEX_CHAT_MODEL=yandexgpt-5.1/latest` (и пустой `LLM_REASONING_EFFORT`). Расчёт по журналу: `python scripts/cost_report.py --runs run.json --log logs/agent.jsonl`; итоги, допущения и пересчёт на парк — [docs/СТОИМОСТЬ.md](docs/СТОИМОСТЬ.md).

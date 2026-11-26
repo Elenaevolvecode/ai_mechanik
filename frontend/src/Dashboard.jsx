@@ -22,6 +22,27 @@ function Spark({ scores }) {
   )
 }
 
+function WarmupButton() {
+  const [state, setState] = useState(null) // null | 'busy' | результат | {error}
+  const run = async () => {
+    setState('busy')
+    try {
+      const token = new URLSearchParams(location.search).get('token')
+      const r = await fetch('/api/admin/warmup' + (token ? `?token=${encodeURIComponent(token)}` : ''), { method: 'POST' })
+      const d = await r.json()
+      setState(r.ok ? d : { error: d.detail || `Ошибка ${r.status}` })
+    } catch (e) { setState({ error: e.message }) }
+  }
+  return (
+    <div className="warmup">
+      <button onClick={run} disabled={state === 'busy'}>{state === 'busy' ? 'Прогрев… (до минуты)' : '🔥 Прогрев перед демо'}</button>
+      {state && state !== 'busy' && (state.error
+        ? <div className="alert">{state.error}</div>
+        : <div className="muted small">Готово за {state.seconds} с: {state.checks.map((c) => `${c.vehicle_id} ${c.error ? '✗' : c.cached ? '✓ (из кэша)' : '✓'}`).join(', ')}</div>)}
+    </div>
+  )
+}
+
 export default function Dashboard({ onOpenChat }) {
   const [data, setData] = useState(null)
   const [filter, setFilter] = useState('problem')
@@ -99,6 +120,7 @@ export default function Dashboard({ onOpenChat }) {
           </button>
         ))}
       </div>
+      <WarmupButton />
     </main>
   )
 }

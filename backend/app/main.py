@@ -143,6 +143,15 @@ def ack_low_confidence(conversation_id: str):
     return run_turn(conv, "Я понимаю, что уверенность модели низкая, и всё равно прошу создать заявку на дефектовку.")
 
 
+@app.post("/api/admin/warmup")
+def admin_warmup(token: str | None = None):
+    """Прогрев перед демо (кнопка на панели главного механика). Если задан ADMIN_TOKEN — нужен ?token=."""
+    if settings.admin_token and token != settings.admin_token:
+        raise HTTPException(403, "Нужен токен администратора")
+    from .warmup import warmup
+    return warmup(render_page=lambda mid, page: _render(mid, page, 1.6))
+
+
 @app.post("/api/drafts/{draft_id}/confirm")
 def confirm_draft(draft_id: str):
     try:
