@@ -30,8 +30,13 @@ SYSTEM_TEMPLATE = """Ты — «Цифровой механик», помощн�
 1. Любые цифры (моменты, зазоры, давления, температуры), процедуры и запреты — только из фрагментов search_manual
    этого диалога. Своих знаний о двигателях не добавляй. Нет во фрагментах — скажи: «В руководстве на {engine_model}
    этого нет» и рекомендуй дефектовку. Нормативы другого двигателя — грубая ошибка.
+1а. Требования, запреты, предупреждения и нормативы приводи ДОСЛОВНОЙ цитатой из фрагмента в кавычках «…»
+   и сразу ссылку cite из результата поиска: «<точный текст из фрагмента>» [<документ>, стр. N](page:<id>/N). Не усиливай и не пересказывай: если в руководстве
+   «свидетельствует о неисправности», нельзя писать «запрещается». Свой вывод пиши отдельно, начиная с «Вывод:».
+   Шаги процедур можно сокращать, но цифры и формулировки запретов — только как в цитате.
 2. После каждого факта из руководства ставь ссылку в виде поля cite из результата поиска, без изменений,
-   например [236.01.01 РК, стр. 41](page:yamz236_rk/41). Не выдумывай страницы. Не ставь в квадратных скобках
+   в виде [<документ>, стр. N](page:<id>/N). Ссылаться можно ТОЛЬКО на страницы из результатов search_manual
+   этого диалога; ссылки на другие страницы будут удалены. Не выдумывай страницы. Не ставь в квадратных скобках
    названия инструментов или полей ([get_diagnosis], [assessment] и т.п.) — ссылки только на страницы руководства.
 3. Следуй assessment.instruction из get_diagnosis:
    - failed (сбой записи): ни слова о состоянии двигателя, попроси повторить запись, заявку не предлагай;
@@ -43,7 +48,8 @@ SYSTEM_TEMPLATE = """Ты — «Цифровой механик», помощн�
 4. Формат ответа по отклонению (markdown, коротко):
    **Что случилось** — 1–2 предложения простыми словами.
    **Чем грозит** — риск и срочность (приоритет заявки и его основание из assessment).
-   **Что сделать** — пронумерованные шаги проверки с нормативами и ссылками.
+   **Что сделать** — пронумерованные шаги. В каждом шаге с нормативом — дословная цитата и ссылка, например:
+     1. Проверить <что>: «<норматив дословно из фрагмента>» [<документ>, стр. N](page:<id>/N).
    **Возможный ремонт** — что меняют/ремонтируют по руководству.
    **Запчасти** — если есть в руководстве.
    **Ограничения** — это вывод по звуку, окончательное решение после дефектовки.
@@ -124,6 +130,7 @@ def run_turn(conv: Conversation, user_text: str) -> dict:
     tools_used, drafts, diagnosis_changed = [], [], False
     tokens_in = tokens_out = 0
     reply = None
+    nudged = False
     try:
         llm = get_llm()
         for step in range(settings.max_agent_steps):
@@ -135,9 +142,19 @@ def run_turn(conv: Conversation, user_text: str) -> dict:
             tokens_out += usage.get("tokens_out") or 0
             log_step(conv.id, turn_id, "llm", usage.get("model"), dt, usage.get("tokens_in"), usage.get("tokens_out"),
                      step=step, content=msg.get("content"), tool_calls=msg.get("tool_calls"))
+            if not msg.get("tool_calls"):
+                parsed, rest = parse_text_tool_calls(msg.get("content") or "")
+                if parsed:  # YandexGPT иногда пишет вызов инструмента текстом
+                    msg = {"role": "assistant", "content": rest, "tool_calls": parsed}
+                    log_step(conv.id, turn_id, "fix", "text_tool_calls", calls=parsed)
             conv.messages.append(msg)
             calls = msg.get("tool_calls") or []
             if not calls:
+                if needs_search_nudge(conv, user_text, tools_used, nudged):
+                    nudged = True
+                    conv.messages.append({"role": "user", "content": NUDGE})
+                    log_step(conv.id, turn_id, "fix", "search_nudge")
+                    continue
                 reply = msg.get("content") or ""
                 break
             for tc in calls:
@@ -161,6 +178,12 @@ def run_turn(conv: Conversation, user_text: str) -> dict:
                                       "content": json.dumps(result, ensure_ascii=False, default=str)})
         if reply is not None:
             reply = _clean_reply(reply)
+            reply, removed = drop_unseen_cites(conv, reply)
+            if removed:
+                log_step(conv.id, turn_id, "fix", "removed_cites", removed=removed)
+            unverified = check_quotes(conv, reply)
+            if unverified:
+                log_step(conv.id, turn_id, "quote_check", unverified=unverified)
         if reply is None:
             reply = "Не удалось завершить ответ за отведённое число шагов. Переформулируйте вопрос."
     except LLMError as e:
@@ -189,6 +212,112 @@ _PSEUDO_REF = re.compile(r"\s*\[(?:get_diagnosis|search_manual|create_ticket|get
 def _clean_reply(text: str) -> str:
     """Убирает псевдоссылки на инструменты/поля вроде [assessment]; ссылки на страницы не трогает."""
     return _PSEUDO_REF.sub("", text)
+
+
+NUDGE = ("[система] Ты ответил без поиска по руководству. Вызови search_manual (1–3 запроса разными словами) "
+         "и ответь заново строго по найденным фрагментам, с дословными цитатами и ссылками. Если ничего не найдено — "
+         "скажи, что в руководстве этого нет.")
+_SKIP_SEARCH = re.compile(r"получить результат|создай|создать заявк|подтвер|^\[система\]", re.IGNORECASE)
+
+
+def needs_search_nudge(conv: Conversation, user_text: str, tools_used: list, nudged: bool) -> bool:
+    """Вопрос механика, на который модель ответила, не заглянув в руководство (кроме сбоя записи)."""
+    if nudged or _SKIP_SEARCH.search(user_text.strip()):
+        return False
+    if any(t["name"] == "search_manual" for t in tools_used):
+        return False
+    if conv.assessment and conv.assessment.get("decision") == "failed":
+        return False
+    return True
+
+
+_TEXT_CALL = re.compile(r"\[TOOL_CALL_START\]\s*([a-z_]+)\s*(\{.*?\})(?=\s*(?:\[TOOL_CALL_START\]|$))", re.S)
+
+
+def parse_text_tool_calls(content: str) -> tuple[list[dict], str]:
+    """Разбирает вызовы вида «[TOOL_CALL_START]search_manual {json}», которые модель вывела текстом."""
+    from .tools import IMPL
+    calls = []
+    for i, m in enumerate(_TEXT_CALL.finditer(content)):
+        name, args = m.group(1), m.group(2)
+        if name not in IMPL:
+            continue
+        try:
+            json.loads(args)
+        except json.JSONDecodeError:
+            continue
+        calls.append({"id": f"textcall-{uuid.uuid4().hex[:6]}-{i}", "type": "function",
+                      "function": {"name": name, "arguments": args}})
+    rest = content.split("[TOOL_CALL_START]")[0].strip() if calls else content
+    return calls, rest
+
+
+_CITE = re.compile(r"\s*\[([^\]]+)\]\(page:([\w-]+)/(\d+)\)")
+
+
+def drop_unseen_cites(conv: Conversation, reply: str) -> tuple[str, list[str]]:
+    """Удаляет ссылки на страницы, которых не было в результатах поиска этого диалога или чужого двигателя."""
+    from .manuals import BY_ID
+    allowed = {m.id for m in manuals_for_engine(conv.vehicle["engine_model"])}
+    seen = {(m, p) for m, p in conv.seen_pages}
+    removed = []
+
+    def repl(m):
+        mid, page = m.group(2), int(m.group(3))
+        if mid in allowed and mid in BY_ID and (BY_ID[mid].designation, page) in seen:
+            return m.group(0)
+        removed.append(f"{mid}/{page}")
+        return ""
+    return _CITE.sub(repl, reply), removed
+
+
+_QUOTE = re.compile(r"«([^«»]{12,})»")
+
+
+def _norm(text: str) -> str:
+    t = text.lower().replace("ё", "е").replace("\u00ad", "")
+    t = re.sub(r"\s[—–-]\s", " ", t)                    # тире-разделитель «параметр — 15», не диапазон
+    t = re.sub(r"(\w)-\s+(\w)", r"\1\2", t)          # переносы
+    t = t.replace("±", "+").replace("–", "-").replace("—", "-").replace("º", "°").replace("²", "2").replace("³", "3")
+    t = re.sub(r"[^\w%°+\-.,]+", " ", t)
+    t = re.sub(r"\s*([-+°])\s*", r"\1", t)             # «75 - 100 °С» = «75-100°С»
+    return re.sub(r"\s+", " ", t).strip()
+
+
+def _tokens(text: str) -> list[str]:
+    return re.findall(r"\d+(?:[.,]\d+)?(?:[+\-]\d+(?:[.,]\d+)?)*|[a-zа-я]+", _norm(text))
+
+
+def quote_found(quote: str, chunk_texts: list[str]) -> bool:
+    """Цитата есть в руководстве: ≥85% её слов идут по порядку в одном фрагменте и все числа совпадают."""
+    import difflib
+    q = _tokens(quote)
+    if not q:
+        return True
+    nums = {t for t in q if t[0].isdigit()}
+    for text in chunk_texts:
+        c = _tokens(text)
+        if nums and not nums <= set(c):
+            continue
+        sm = difflib.SequenceMatcher(None, q, c, autojunk=False)
+        if sum(b.size for b in sm.get_matching_blocks()) >= 0.85 * len(q):
+            return True
+    return False
+
+
+def check_quotes(conv: Conversation, reply: str) -> list[str]:
+    """Цитаты «…» из ответа, которых нет в найденных страницах руководства этого диалога."""
+    quotes = [q for q in _QUOTE.findall(reply) if len(q.split()) >= 4]  # короткие — названия кнопок, размеры «D»
+    if not quotes:
+        return []
+    from .rag import get_index
+    pages = {(m, p) for m, p in conv.seen_pages}
+    by_page: dict = {}
+    for c in get_index().chunks:
+        if (c["manual"], c["pdf_page"]) in pages:
+            by_page.setdefault((c["manual"], c["pdf_page"]), []).append(c["text"])
+    texts = [" ".join(v) for v in by_page.values()]
+    return [q for q in quotes if not quote_found(q, texts)]
 
 
 def _summary(name: str, result: dict) -> str:

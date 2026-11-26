@@ -79,3 +79,26 @@ def test_draft_then_submit_to_toir():
     assert again["ticket_id"] == out["ticket_id"] and again["already_sent"]
     hist = tools.get_vehicle_history(Conversation.load(c.id))
     assert any(t["ticket_id"] == out["ticket_id"] for t in hist["our_tickets"])
+
+
+def test_quote_check_detects_paraphrase():
+    from app.agent import check_quotes
+    c = _conv("M333YK47", "S-0005")
+    tools.search_manual(c, "давление масла на прогретом двигателе")
+    page = next(ch for ch in get_index().chunks
+                if [ch["manual"], ch["pdf_page"]] in c.seen_pages and "давление масла" in ch["text"].lower())
+    real = " ".join(page["text"].split()[5:15])
+    assert check_quotes(c, f"«{real}»") == []
+    assert check_quotes(c, "«эксплуатация с низким давлением масла категорически запрещается»")
+
+
+def test_unseen_and_foreign_cites_are_removed():
+    from app.agent import drop_unseen_cites
+    c = _conv("M333YK47", "S-0005")
+    tools.search_manual(c, "форсунки давление начала впрыскивания")
+    m, p = c.seen_pages[0]
+    mid = next(x.id for x in __import__("app.manuals", fromlist=["MANUALS"]).MANUALS if x.designation == m)
+    ok = f"[{m}, стр. {p}](page:{mid}/{p})"
+    text = f"Норма {ok}. Ещё [{m}, стр. 999](page:{mid}/999) и [536.01.02 РК, стр. 10](page:yamz536_rk/10)."
+    out, removed = drop_unseen_cites(c, text)
+    assert ok in out and "999" not in out and "yamz536" not in out and len(removed) == 2
