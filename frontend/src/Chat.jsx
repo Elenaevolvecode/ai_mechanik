@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import ReactMarkdown from 'react-markdown'
-import { api, pageUrl } from './api.js'
-import StatusBanner from './StatusBanner.jsx'
+import { api } from './api.js'
+import VerdictCard, { StatusStrip } from './VerdictCard.jsx'
+import PageViewer from './PageViewer.jsx'
 import DraftCard from './DraftCard.jsx'
 
 const QUICK = ['Можно ли своим ходом перегнать машину на базу?', 'Почему это опасно?', 'Создать заявку']
@@ -22,8 +23,15 @@ export default function Chat({ conv, config }) {
     }
   }, [])
 
+  const lastRef = useRef(null)
   useEffect(() => {
-    bottom.current?.scrollIntoView({ behavior: 'smooth' })
+    // новый ответ агента показываем с начала (шапка карточки), остальное — прокрутка вниз
+    const last = messages[messages.length - 1]
+    if (!busy && last?.role === 'assistant' && lastRef.current) {
+      lastRef.current.scrollIntoView({ behavior: 'smooth', block: 'start' })
+    } else {
+      bottom.current?.scrollIntoView({ behavior: 'smooth' })
+    }
   }, [messages, busy])
 
   const send = async (t) => {
@@ -67,14 +75,18 @@ export default function Chat({ conv, config }) {
         <b>{conv.vehicle.vehicle_id}</b> · {conv.vehicle.make} {conv.vehicle.model || ''} · {conv.vehicle.engine_model}
         <span className="muted"> · {conv.session_id}</span>
       </div>
-      {diagnosis && <StatusBanner diagnosis={diagnosis} config={config} />}
+      {diagnosis && <StatusStrip diagnosis={diagnosis} />}
 
       <div className="messages">
         {messages.map((m, i) => (
-          <div key={i} className={'msg ' + m.role}>
+          <div key={i} ref={i === messages.length - 1 ? lastRef : null} className={'msg ' + m.role}>
             {m.role === 'assistant' ? (
               <>
-                <ReactMarkdown urlTransform={(u) => u} components={links}>{m.text}</ReactMarkdown>
+                {m.diagnosis ? (
+                  <VerdictCard card={m.card} diagnosis={m.diagnosis} links={links} onOpenPage={setPage} />
+                ) : (
+                  <ReactMarkdown urlTransform={(u) => u} components={links}>{m.text}</ReactMarkdown>
+                )}
                 {m.drafts?.map((d) => (
                   <DraftCard key={d.draft_id} draft={d} onTicket={onTicket} onOpenPage={setPage} config={config} />
                 ))}
@@ -115,17 +127,7 @@ export default function Chat({ conv, config }) {
         </form>
       </div>
 
-      {page && (
-        <div className="modal" onClick={() => setPage(null)}>
-          <div className="modal-body" onClick={(e) => e.stopPropagation()}>
-            <div className="modal-head">
-              <span>{page.title}</span>
-              <button className="link-btn" onClick={() => setPage(null)}>✕ Закрыть</button>
-            </div>
-            <img src={pageUrl(page.manualId, page.page)} alt={page.title} />
-          </div>
-        </div>
-      )}
+      {page && <PageViewer page={page} onClose={() => setPage(null)} />}
     </main>
   )
 }

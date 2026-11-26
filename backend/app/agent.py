@@ -6,6 +6,7 @@ import uuid
 
 from . import yandex
 from .agent_log import log_step
+from .card import build_card
 from .config import settings
 from .manuals import manuals_for_engine
 from .tools import TOOL_SCHEMAS, Conversation, run_tool
@@ -46,8 +47,8 @@ SYSTEM_TEMPLATE = """Ты — «Цифровой механик», помощн�
    - not_applicable: у двигателя нет такой системы, процедуры нет, рекомендовать дефектовку, без заявки;
    - repair: объяснить и предложить заявку.
 4. Формат ответа по отклонению (markdown, коротко):
-   **Что случилось** — 1–2 предложения простыми словами.
-   **Чем грозит** — риск и срочность (приоритет заявки и его основание из assessment).
+   **Что случилось** — одно короткое предложение простыми словами.
+   **Чем грозит** — 1–2 коротких предложения: чем опасно и насколько срочно (приоритет уже показан в карточке, не повторяй числа).
    **Что сделать** — пронумерованные шаги. В каждом шаге с нормативом — дословная цитата и ссылка, например:
      1. Проверить <что>: «<норматив дословно из фрагмента>» [<документ>, стр. N](page:<id>/N).
    **Возможный ремонт** — что меняют/ремонтируют по руководству.
@@ -198,6 +199,7 @@ def run_turn(conv: Conversation, user_text: str) -> dict:
         item["drafts"] = drafts
     if diagnosis_changed:
         item["diagnosis"] = {"result": conv.diagnosis, "assessment": conv.assessment}
+        item["card"] = build_card(reply, conv.diagnosis, conv.assessment)
     conv.ui.append(item)
     conv.save()
     log_step(conv.id, turn_id, "answer", tokens_in=tokens_in, tokens_out=tokens_out, text=reply,
