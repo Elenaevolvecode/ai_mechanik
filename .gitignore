@@ -1,0 +1,25 @@
+# секреты
+.env
+*.env.local
+
+# python
+__pycache__/
+*.pyc
+.venv/
+venv/
+.pytest_cache/
+
+# сгенерированные данные
+data/index/
+data/*.sqlite3
+data/*.sqlite3-*
+logs/
+*.log
+
+# frontend
+frontend/node_modules/
+frontend/dist/
+
+.DS_Store
+.idea/
+.vscode/
