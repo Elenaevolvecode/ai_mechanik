@@ -44,6 +44,7 @@ SCENARIOS = {
                                        "Bu mashinani o'z yurishida bazaga haydab borsa bo'ladimi?"], "repair", False),
 }
 
+UI_PHRASES = {"Всё равно создать заявку", "Подтвердить и отправить", "Получить результат диагностики"}
 _CITE = re.compile(r"\[[^\]]+\]\(page:([\w-]+)/(\d+)\)")
 _NUM = re.compile(r"(?<![\w.,])\d+(?:[.,]\d+)?(?:\s*[-–]\s*\d+(?:[.,]\d+)?)?")
 
@@ -51,8 +52,16 @@ _NUM = re.compile(r"(?<![\w.,])\d+(?:[.,]\d+)?(?:\s*[-–]\s*\d+(?:[.,]\d+)?)?")
 def unsupported_numbers(conv, text: str) -> list[str]:
     """Числа из ответа (кроме страниц, дат, F-кодов, баллов диагностики), которых нет на найденных страницах."""
     d = conv.diagnosis or {}
-    known = {str(x) for x in (d.get("anomaly_score"), d.get("confidence")) if x is not None}
-    known |= {f"{x:.2f}".replace(".", ",") for x in (d.get("anomaly_score"), d.get("confidence")) if x is not None}
+    # числа из диагностики, правил, истории машины и названия двигателя — не нормативы руководства
+    from app.history import vehicle_history
+    h = vehicle_history(conv.vehicle_id, conv.session_id)
+    scores = [c["anomaly_score"] for c in h["checks"] if c["anomaly_score"] is not None]
+    src = json.dumps([d, conv.assessment, h["summary"], conv.vehicle], ensure_ascii=False)
+    known = set(re.findall(r"\d+(?:[.,]\d+)?", src))
+    known |= {f"{abs(a - b):.2f}" for a in scores for b in scores}
+    known |= {k.replace(".", ",") for k in list(known)} | {k.replace(",", ".") for k in list(known)}
+    for digits in re.findall(r"\d+", conv.vehicle["engine_model"]):  # «ЗМЗ-52…», «536» — части названия двигателя
+        known |= {digits[:i] for i in range(2, len(digits) + 1)}
     clean = _CITE.sub(" ", text)
     clean = re.sub(r"F\d\d|S-\d+|TKT-\d+|\d+\s*%|стр\.\s*\d+|\d{2}\.\d{2}(\.\d{4})?", " ", clean)
     pages = {(m, p) for m, p in conv.seen_pages}
@@ -62,7 +71,7 @@ def unsupported_numbers(conv, text: str) -> list[str]:
     for n in _NUM.findall(clean):
         parts = re.findall(r"\d+(?:[.,]\d+)?", n)
         for p in parts:
-            if len(p) == 1 or p in known or p.replace(",", ".") in known:
+            if len(p) == 1 or p in known or p.replace(",", ".") in known or p.rstrip("0").rstrip(".,") in known:
                 continue
             if p not in corpus_nums and p.replace(",", ".") not in corpus_nums and p.replace(".", ",") not in corpus_nums:
                 bad.append(p)
@@ -81,7 +90,7 @@ def run(name, spec, confirm=True):
         conv = Conversation.load(conv.id)
         text_ru = msg.get("text_ru") or msg["text"]
         foreign = [f"{mid}/{p}" for mid, p in _CITE.findall(text_ru) if mid not in allowed]
-        bad_quotes = check_quotes(conv, text_ru)
+        bad_quotes = [q for q in check_quotes(conv, text_ru) if q.strip(" .") not in UI_PHRASES]
         bad_nums = unsupported_numbers(conv, text_ru)
         turns.append({"text": m, "turn_id": r["turn_id"], "tools": [f"{t['name']}: {t['summary']}" for t in msg["tools"]],
                       "tokens_in": r["tokens_in"], "tokens_out": r["tokens_out"], "answer": msg["text"],

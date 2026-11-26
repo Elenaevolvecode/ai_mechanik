@@ -300,7 +300,7 @@ def _clean_reply(text: str) -> str:
     return _PSEUDO_REF.sub("", text)
 
 
-NUDGE = ("[система] Ты ответил без поиска по руководству. Вызови search_manual (1–3 запроса разными словами) "
+NUDGE = ("[система] Ты ответил без поиска по руководству. Вызови search_manual (1–2 запроса разными словами) "
          "и ответь заново строго по найденным фрагментам, с дословными цитатами и ссылками. Если ничего не найдено — "
          "скажи, что в руководстве этого нет.")
 _SKIP_SEARCH = re.compile(r"получить результат|создай|создать заявк|подтвер|^\[система\]", re.IGNORECASE)
@@ -308,11 +308,15 @@ _SKIP_SEARCH = re.compile(r"получить результат|создай|с�
 
 def needs_search_nudge(conv: Conversation, user_text: str, tools_used: list, nudged: bool) -> bool:
     """Вопрос механика, на который модель ответила, не заглянув в руководство (кроме сбоя записи)."""
-    if nudged or _SKIP_SEARCH.search(user_text.strip()):
+    if nudged or any(t["name"] == "search_manual" for t in tools_used):
         return False
-    if any(t["name"] == "search_manual" for t in tools_used):
+    decision = (conv.assessment or {}).get("decision")
+    if decision == "failed":
         return False
-    if conv.assessment and conv.assessment.get("decision") == "failed":
+    # уверенное отклонение только что получено, а ответ без руководства — нормативы были бы выдуманы
+    if decision == "repair" and any(t["name"] == "get_diagnosis" for t in tools_used):
+        return True
+    if _SKIP_SEARCH.search(user_text.strip()):
         return False
     return True
 
@@ -417,7 +421,8 @@ def compact_history(conv: Conversation, start: int):
             continue
         if "results" in r:      # search_manual: только найденные страницы
             short = {"found_pages": [x["cite"] for x in r.get("results", [])],
-                     "note": "тексты фрагментов скрыты; для цитат нужен повторный search_manual"}
+                     "note": "тексты скрыты; для заявки бери работы и нормативы из своего ответа выше и эти страницы, "
+                             "повторный поиск — только для нового вопроса"}
         elif "assessment" in r:  # get_diagnosis
             a = r["assessment"]
             short = {"diagnosis": {k: r["diagnosis"].get(k) for k in ("status", "anomaly_type", "anomaly_title",
