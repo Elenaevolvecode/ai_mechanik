@@ -55,8 +55,8 @@ class Settings:
     low_urgency_score: float = float(os.getenv("LOW_URGENCY_SCORE", "0.6"))
     max_agent_steps: int = int(os.getenv("MAX_AGENT_STEPS", "8"))
     max_searches_per_turn: int = int(os.getenv("MAX_SEARCHES_PER_TURN", "2"))
-    search_top_k: int = int(os.getenv("SEARCH_TOP_K", "5"))
-    fragment_chars: int = int(os.getenv("FRAGMENT_CHARS", "800"))
+    search_top_k: int = int(os.getenv("SEARCH_TOP_K", "4"))
+    fragment_chars: int = int(os.getenv("FRAGMENT_CHARS", "600"))
 
     # Пути
     manuals_dir: Path = _path("MANUALS_DIR", ROOT / "manuals")
