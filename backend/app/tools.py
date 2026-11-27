@@ -658,11 +658,18 @@ def submit_draft(draft_id: str, urgency: str | None = None, mechanic: str | None
                     "похоже, сервис заявок перезапускался. Обе заявки сохранены у нас; при сверке ориентируйтесь на машину и время.")
     note = f"Механик подтвердил черновик {draft_id}. Заявка отправлена в ТОиР, номер {ticket_id}.{changed}"
     conv.messages.append({"role": "user", "content": f"[система] {note}"})
+    from .journal import repair_summary
+    try:
+        done = repair_summary(conv)["complete"]
+    except Exception:
+        done = False
+    if done:
+        changed += " Осмотр завершён — после ремонта сделайте повторную запись диагностики, чтобы подтвердить результат."
     conv.ui.append({"role": "system", "kind": "ticket", "text": f"✅ Заявка {ticket_id} создана{changed}", "ticket_id": ticket_id})
     conv.save()
     log_step(conv.id, None, "ticket", "submit_draft", draft_id=draft_id, ticket_id=ticket_id, payload=record)
     return {"ticket_id": ticket_id, "status": resp.get("status", "created"), "urgency": payload["urgency"],
-            "urgency_proposed": proposed}
+            "urgency_proposed": proposed, "message": f"✅ Заявка {ticket_id} создана{changed}"}
 
 
 def cancel_draft(draft_id: str):

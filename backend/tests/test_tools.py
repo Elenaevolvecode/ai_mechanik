@@ -682,3 +682,66 @@ def test_limits_hidden_without_manual_and_ticket_button_rules():
     assert not ticket_offer_allowed(low)
     tools.db.execute("INSERT INTO tickets(created_at, ticket_id, vehicle_id, session_id) VALUES ('t','TKT-X','A101AA01','S-1002')")
     assert not ticket_offer_allowed(rep)                            # заявка по проверке уже есть
+
+
+def _three_step_conv():
+    c = _conv("A101AA01", "S-1002")
+    tools.db.execute("DELETE FROM tickets WHERE vehicle_id = 'A101AA01' AND session_id = 'S-1002'")
+    tools.db.execute("DELETE FROM repair_steps WHERE vehicle_id = 'A101AA01' AND session_id = 'S-1002'")
+    tools.search_manual(c, "форсунки давление начала впрыскивания")
+    c.ui += [{"role": "assistant", "diagnosis": {"result": {}}, "card": {"sections": {"todo":
+              "1. Проверить давление начала впрыскивания: «22,6+0,8 МПа» [236-3902150-Б РЭ, стр. 37](page:yamz236_re/37)\n"
+              "*Зачем: от давления зависит распыл.*\n"
+              "2. Проверить ТНВД: «…» [236.01.01 РК, стр. 13](page:yamz236_rk/13)\n"
+              "3. Проверить угол опережения: «15» [236.01.01 РК, стр. 13](page:yamz236_rk/13)"}}}]
+    c.save()
+    return c
+
+
+def test_ok_result_scripted_next_step_without_ticket(monkeypatch):
+    """«В норме» → без модели: записано, следующий непроверенный шаг, заявку не предлагаем; сводка в ответе."""
+    from fastapi.testclient import TestClient
+    from urllib.parse import quote
+    from app import main
+    c = _three_step_conv()
+    monkeypatch.setattr(main, "run_turn", lambda *a, **k: (_ for _ in ()).throw(AssertionError("модель не вызывается")))
+    r = TestClient(main.app).post(f"/api/conversations/{c.id}/steps/1/result", json={"result": "ok", "comment": "ТНВД в норме"},
+                                  headers={"X-Mechanic": quote("Петров")}).json()
+    t = r["message"]["text"]
+    assert "Следующий шаг:** 1. Проверить давление начала впрыскивания" in t and "заявк" not in t.lower()
+    assert not r["message"].get("offer_ticket")
+    assert r["summary"]["text"].startswith("Проверено 1 из 3") and "Следующий шаг: 1. Проверить давление начала впрыскивания" in r["summary"]["text"]
+
+
+def test_final_summary_and_journal_status(monkeypatch):
+    from fastapi.testclient import TestClient
+    from app import main, journal
+    c = _three_step_conv()
+    monkeypatch.setattr(main, "run_turn", lambda *a, **k: (_ for _ in ()).throw(AssertionError("модель не вызывается")))
+    cl = TestClient(main.app)
+    for i in range(3):
+        r = cl.post(f"/api/conversations/{c.id}/steps/{i}/result", json={"result": "ok"}).json()
+    t = r["message"]["text"]
+    assert "Осмотр завершён" in t and "дефектовка узла" in t and "повторную запись диагностики" in t
+    assert r["summary"]["complete"] and r["message"].get("offer_ticket")       # все в норме → заявка на дефектовку по кнопке
+    j = journal.vehicle_journal("A101AA01")
+    e = next(x for x in j["sessions"] if x["session_id"] == "S-1002")
+    assert e["summary"]["status"] == "Осмотр завершён, ждёт повторной диагностики"
+    acts = [a["text"] for a in e["activity"] if a["kind"] == "step_ok"]
+    assert "Проверить давление начала впрыскивания" in acts and not any("*" in a or "«" in a or "стр." in a for a in acts)
+
+
+def test_fail_last_step_gets_final_with_ticket_prompt(monkeypatch):
+    from fastapi.testclient import TestClient
+    from app import main, journal
+    c = _three_step_conv()
+    journal.set_step(c, 0, result="ok"); journal.set_step(c, 1, result="ok")
+    def fake_turn(conv, text, lang=None, voice=False, mechanic=None, level=None, agent_note=None):
+        item = {"role": "assistant", "text": "Угол сбит. Оформить заявку на регулировку?", "tools": []}
+        conv.ui += [{"role": "user", "text": text}, item]; conv.save()
+        return {"turn_id": "T", "message": item, "tokens_in": 0, "tokens_out": 0}
+    monkeypatch.setattr(main, "run_turn", fake_turn)
+    r = TestClient(main.app).post(f"/api/conversations/{c.id}/steps/2/result", json={"result": "fail", "comment": "метки не совпадают"}).json()
+    t = r["message"]["text"]
+    assert t.startswith("Угол сбит.") and "Осмотр завершён." in t and "Не в норме: шаг 3" in t and "Создать заявку" in t
+    assert "повторную запись" in t and "заявка не оформлена" in r["summary"]["text"]

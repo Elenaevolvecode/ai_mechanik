@@ -21,7 +21,7 @@ export default function DraftCard({ draft, onTicket, onOpenPage, config }) {
     setBusy(true); setErr('')
     try {
       const r = await api.confirm(draft.draft_id, urgency)
-      setTicket(r.ticket_id); setStatus('sent'); onTicket?.(r.ticket_id)
+      setTicket(r.ticket_id); setStatus('sent'); onTicket?.(r.ticket_id, r.message)
     } catch (e) { setErr(e.message) }
     setBusy(false)
   }

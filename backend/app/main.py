@@ -18,7 +18,8 @@ from .config import settings
 from .policy import URGENCY_MEANING
 from .fleet_status import fleet_summary
 from .history import vehicle_history
-from .journal import conversation_steps, result_turn_text, set_step, vehicle_journal
+from .journal import (conversation_steps, final_text, next_step_text, repair_summary, result_turn_text, set_step,
+                      vehicle_journal)
 from .manuals import BY_ID, MANUALS, manual_path, manuals_for_engine
 from .tools import Conversation, ToolError, cancel_draft, create_support_request, submit_draft
 
@@ -257,9 +258,50 @@ def step_result(conversation_id: str, idx: int, req: StepResultRequest, x_mechan
         conv.procedure_refs = procedure
         conv.save()
     shown, note = result_turn_text(conv, idx, procedure)
-    row = _mechanic_row(name) if name else None
-    turn = run_turn(conv, shown, req.lang, mechanic=name, level=(row or {}).get("level"), agent_note=note)
-    return {"steps": conversation_steps(Conversation.load(conv.id)), "user_text": shown, **turn}
+    if req.result != "fail":
+        # «В норме» (или снятая отметка): заявку не предлагаем, ведём к следующему непроверенному шагу или к итогу —
+        # детерминированно, без вызова модели
+        turn = _scripted_turn(conv, shown, note, name)
+    else:
+        row = _mechanic_row(name) if name else None
+        turn = run_turn(conv, shown, req.lang, mechanic=name, level=(row or {}).get("level"), agent_note=note)
+        conv = Conversation.load(conv.id)
+        tail = next_step_text(conv)          # после объяснения и предложения заявки — следующий шаг или итог осмотра
+        if tail and conv.ui and conv.ui[-1].get("role") == "assistant" and conv.ui[-1].get("text") == turn["message"].get("text"):
+            item = conv.ui[-1]
+            item["text"] = item["text"].rstrip() + "\n\n" + tail
+            if item.get("text_ru"):
+                item["text_ru"] = item["text_ru"].rstrip() + "\n\n" + tail
+            conv.save()
+            turn["message"] = item
+    conv = Conversation.load(conv.id)
+    return {"steps": conversation_steps(conv), "summary": repair_summary(conv), "user_text": shown, **turn}
+
+
+def _scripted_turn(conv: Conversation, shown: str, note: str, mechanic: str | None) -> dict:
+    """Ответ без модели после «в норме»: записано → следующий шаг (или итог осмотра: всё в норме → дефектовка)."""
+    from .agent import ticket_offer_allowed
+    st_text = shown.replace("📋 ", "")
+    summ = repair_summary(conv)
+    if summ["complete"]:
+        text = f"✅ Записано в журнал: {st_text}.\n\n" + final_text(conv, summ)
+    else:
+        text = (f"✅ Записано в журнал: {st_text}. Отклонение по диагностике остаётся — проверяем дальше по руководству.\n\n"
+                + next_step_text(conv))
+    item = {"role": "assistant", "text": text, "tools": [], "scripted": True}
+    if summ["complete"] and not summ["fails"] and not summ["tickets"] and ticket_offer_allowed(conv):
+        item["offer_ticket"] = True        # все шаги в норме → заявка на дефектовку узла по кнопке механика
+    conv.ui += [{"role": "user", "text": shown, "mechanic": mechanic, "ts": db.now()}, item]
+    conv.messages += [{"role": "user", "content": shown + "\n" + note}, {"role": "assistant", "content": text}]
+    conv.save()
+    log_step(conv.id, None, "answer", "scripted_step_result", text=text)
+    return {"turn_id": "scripted", "message": item, "tokens_in": 0, "tokens_out": 0}
+
+
+@app.get("/api/conversations/{conversation_id}/summary")
+def summary(conversation_id: str):
+    """Сводка ремонта: проверено X из N, не в норме, заявки, следующий шаг или «осмотр завершён»."""
+    return repair_summary(_conv(conversation_id))
 
 
 @app.post("/api/conversations/{conversation_id}/steps/{idx}")

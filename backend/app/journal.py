@@ -16,7 +16,16 @@ _LINK = re.compile(r"\s*\[([^\]]*)\]\(page:[^)]*\)")
 
 def _plain(t: str) -> str:
     t = _LINK.sub(lambda m: f" ({m.group(1)})", t)
-    return re.sub(r"\*\*|__", "", t).strip()
+    return re.sub(r"\*+|__", "", t).strip()
+
+
+def short_title(text: str) -> str:
+    """Название шага для журнала: без цитат «…», ссылок «(документ, стр. N)» и разметки, до первого двоеточия."""
+    t = re.sub(r"\*+|__", "", text or "")
+    t = re.sub(r"«[^»]*»", "", t)
+    t = re.sub(r"\((?:[^()]*стр\.[^()]*)\)", "", t)
+    t = t.split(":")[0].split(";")[0]
+    return re.sub(r"\s{2,}", " ", t).strip(" .,;—-")[:120] or (text or "")[:80]
 
 
 _PAGE = re.compile(r"\[([^\]]*)\]\(page:([\w-]+)/(\d+)\)")
@@ -87,6 +96,65 @@ def set_step(conv, idx: int, done: bool | None = None, mechanic: str | None = No
     return conversation_steps(conv)
 
 
+_URG_RU = {"high": "высокий", "medium": "средний", "low": "низкий"}
+
+
+def repair_summary(conv) -> dict:
+    """Сводка ремонта по проверке: сколько проверено, что не в норме, заявки, следующий шаг или финал."""
+    steps = conversation_steps(conv)
+    tickets = [r["ticket_id"] for r in db.query("SELECT ticket_id FROM tickets WHERE vehicle_id = ? AND session_id = ? "
+                                                "ORDER BY id", (conv.vehicle_id, conv.session_id))]
+    checked = [s for s in steps if s["result"]]
+    fails = [s for s in steps if s["result"] == "fail"]
+    nxt = next((s for s in steps if not s["result"]), None)
+    complete = bool(steps) and nxt is None
+    parts = [f"Проверено {len(checked)} из {len(steps)}"]
+    if fails:
+        parts.append(f"не в норме {len(fails)} → " + (f"заявка {', '.join(tickets)}" if tickets else "заявка не оформлена"))
+    elif tickets:
+        parts.append(f"заявка {', '.join(tickets)}")
+    if nxt:
+        parts.append(f"Следующий шаг: {nxt['idx'] + 1}. {short_title(nxt['title'])}")
+    elif complete:
+        parts.append("Осмотр завершён, ждёт повторной диагностики")
+    return {"total": len(steps), "checked": len(checked), "fails": [{"idx": s["idx"], "title": short_title(s["title"])} for s in fails],
+            "tickets": tickets, "next": ({"idx": nxt["idx"], "title": short_title(nxt["title"])} if nxt else None),
+            "complete": complete, "status": "Осмотр завершён, ждёт повторной диагностики" if complete else
+            ("Идёт осмотр" if checked else "Осмотр не начат"), "text": " · ".join(parts)}
+
+
+def _step_with_links(st: dict) -> str:
+    links = ", ".join(f"[{c['label']}](page:{c['manual_id']}/{c['pdf_page']})" for c in st["cites"])
+    return f"{st['idx'] + 1}. {st['title'].rstrip(' :')}" + (f" — {links}" if links else "") + \
+        ("".join(f"\n   - {it}" for it in st["items"]) if st["items"] else "")
+
+
+def next_step_text(conv) -> str:
+    """«Следующий шаг — …» (после результата осмотра) или финал, если все шаги проверены."""
+    summ = repair_summary(conv)
+    if summ["next"]:
+        st = conversation_steps(conv)[summ["next"]["idx"]]
+        return f"➡️ **Следующий шаг:** {_step_with_links(st)}\n\n_{summ['text']}_"
+    return final_text(conv, summ)
+
+
+def final_text(conv, summ: dict | None = None) -> str:
+    summ = summ or repair_summary(conv)
+    if not summ["complete"]:
+        return ""
+    a = conv.assessment or {}
+    if summ["fails"]:
+        found = "; ".join(f"шаг {f['idx'] + 1} «{f['title']}»" for f in summ["fails"])
+        tick = (f"Оформлены заявки: {', '.join(summ['tickets'])}." if summ["tickets"] else
+                "Заявка ещё не оформлена — нажмите «Создать заявку».")
+        head = f"🏁 **Осмотр завершён.** Не в норме: {found}. {tick}"
+    else:
+        head = (f"🏁 **Осмотр завершён:** все {summ['total']} шагов в норме, а отклонение по диагностике остаётся. "
+                f"Рекомендация: дефектовка узла (приоритет {_URG_RU.get(a.get('urgency'), 'по карточке')})."
+                + (f" Оформлены заявки: {', '.join(summ['tickets'])}." if summ["tickets"] else ""))
+    return head + "\n\nПосле ремонта сделайте повторную запись диагностики, чтобы подтвердить результат."
+
+
 def result_turn_text(conv, idx: int, procedure: list | None = None) -> tuple[str, str]:
     """(текст в чате, указание агенту) после результата осмотра: «не в норме» → предложить заявку по этому шагу;
     «в норме» → следующая возможная причина, отклонение не закрывать; все в норме → дефектовка узла."""
@@ -94,7 +162,7 @@ def result_turn_text(conv, idx: int, procedure: list | None = None) -> tuple[str
     st = steps[idx]
     res = RESULT_TITLE.get(st["result"], "снята отметка")
     comment = f" — {st['comment']}" if st["comment"] else ""
-    shown = f"📋 Шаг {idx + 1} «{st['title'].rstrip(' :')[:80]}»: {res}{comment}"
+    shown = f"📋 Шаг {idx + 1} «{short_title(st['title'])}»: {res}{comment}"
     cites = ", ".join(f"[{c['label']}](page:{c['manual_id']}/{c['pdf_page']})" for c in st["cites"]) or "страница этого шага в карточке"
     rest = [s for s in steps if not s["result"]]
     if procedure:
@@ -105,7 +173,7 @@ def result_turn_text(conv, idx: int, procedure: list | None = None) -> tuple[str
         note = (f"[Результат осмотра записан в журнал ремонта. Шаг «{st['text'][:300]}» НЕ В НОРМЕ{comment}. Коротко: что это "
                 f"значит для узла, какая работа нужна по руководству (только цифры и работы из найденных страниц), источник — "
                 f"{cites}. В конце одной строкой предложи: «Оформить заявку на <работа>? Нажмите «Создать заявку» или напишите "
-                f"«Создай заявку»». Сам create_ticket не вызывай.]")
+                f"«Создай заявку»». Сам create_ticket не вызывай. Про другие шаги не пиши — следующий шаг покажет система.]")
     elif st["result"] == "ok":
         if rest:
             note = (f"[Результат осмотра записан в журнал ремонта. Шаг «{st['text'][:300]}» В НОРМЕ{comment}. Отклонение по "
@@ -171,7 +239,7 @@ def vehicle_journal(vehicle_id: str) -> dict:
         res = s_["result"] or ("ok" if s_["done"] else None)
         e["activity"].append({"ts": s_["done_at"], "who": s_["done_by"],
                               "kind": {"ok": "step_ok", "fail": "step_fail"}.get(res, "step_undo"),
-                              "text": s_["text"] + (f" — {s_['comment']}" if s_["comment"] else "")})
+                              "text": short_title(s_["text"]) + (f" — {s_['comment']}" if s_["comment"] else "")})
         e["updated_at"] = max(e["updated_at"], s_["done_at"] or "")
     tickets = db.query("SELECT ticket_id, created_at, session_id, anomaly_type, urgency, mechanic, conversation_id FROM tickets "
                        "WHERE vehicle_id = ? ORDER BY id", (vehicle_id,))
@@ -196,6 +264,8 @@ def vehicle_journal(vehicle_id: str) -> dict:
             from .tools import Conversation
             c = Conversation.load(e["steps_conv"])
             e["steps"] = conversation_steps(c) if c else []
+            if c:
+                e["summary"] = repair_summary(c)
         people: dict[str, dict] = {}
         for x in e["activity"]:
             p = people.setdefault(x["who"] or "механик не указан", {"name": x["who"] or "механик не указан", "questions": 0,

@@ -28,7 +28,8 @@ export default function Journal({ vehicleId, onResume }) {
                   <span className="muted"> · {fmt(m.first)}{m.last !== m.first ? `–${fmt(m.last)}` : ''}</span></div>
               ))}
             </div>
-            {e.steps.length > 0 && <div className="small">Осмотр: проверено {done} из {e.steps.length}{bad ? `, не в норме ${bad}` : ''}</div>}
+            {e.summary ? <RepairSummary s={e.summary} />
+              : e.steps.length > 0 && <div className="small">Осмотр: проверено {done} из {e.steps.length}{bad ? `, не в норме ${bad}` : ''}</div>}
             <details className="journal-events">
               <summary>Кто что делал ({e.activity.length})</summary>
               <ul>{e.activity.map((x, i) => (
@@ -43,6 +44,23 @@ export default function Journal({ vehicleId, onResume }) {
   )
 }
 
+// название шага без цитат, ссылок и разметки (как short_title на сервере)
+const shortTitle = (t) => (t || '').replace(/\*+|__/g, '').replace(/«[^»]*»/g, '').replace(/\([^()]*стр\.[^()]*\)/g, '')
+  .split(':')[0].split(';')[0].replace(/\s{2,}/g, ' ').replace(/^[\s.,;—-]+|[\s.,;—-]+$/g, '').slice(0, 120) || (t || '').slice(0, 80)
+
+// Сводка ремонта: что проверено, что не в норме, заявки, следующий шаг или «осмотр завершён»
+export function RepairSummary({ s }) {
+  return (
+    <div className={'repair-summary' + (s.complete ? ' done' : '')}>
+      <div><b>Проверено {s.checked} из {s.total}</b>
+        {s.fails.length > 0 && <> · не в норме {s.fails.length} → {s.tickets.length ? `заявка ${s.tickets.join(', ')}` : 'заявка не оформлена'}</>}
+        {!s.fails.length && s.tickets.length > 0 && <> · заявка {s.tickets.join(', ')}</>}</div>
+      {s.next && <div>➡️ <b>Следующий шаг:</b> {s.next.idx + 1}. {s.next.title}</div>}
+      {s.complete && <div>🏁 <b>Осмотр завершён, ждёт повторной диагностики</b> — после ремонта сделайте повторную запись.</div>}
+    </div>
+  )
+}
+
 const RES = { ok: { icon: '✅', title: 'В норме' }, fail: { icon: '❌', title: 'Не в норме' } }
 
 // Ход ремонта: каждый шаг — заголовок и подпункты; результат осмотра «В норме» / «Не в норме» + комментарий (можно голосом).
@@ -54,17 +72,22 @@ export function StepsPanel({ convId, refreshKey, lang, busy, onTurnStart, onTurn
   const [comment, setComment] = useState('')
   const [listening, setListening] = useState(false)
   const stopRef = useRef(null)
-  useEffect(() => { api.steps(convId).then(setSteps).catch(() => setSteps([])) }, [convId, refreshKey])
+  const [summary, setSummary] = useState(null)
+  useEffect(() => {
+    api.steps(convId).then(setSteps).catch(() => setSteps([]))
+    api.summary(convId).then(setSummary).catch(() => setSummary(null))
+  }, [convId, refreshKey])
   if (!steps.length) return null
 
   const send = async (s, result) => {
     stopRef.current?.()
     const text = comment.trim()
     setEdit(null); setComment('')
-    onTurnStart?.(`📋 Шаг ${s.idx + 1} «${s.title.replace(/[\s:]+$/, '').slice(0, 80)}»: ${result === 'ok' ? 'в норме' : 'не в норме'}${text ? ' — ' + text : ''}`)
+    onTurnStart?.(`📋 Шаг ${s.idx + 1} «${shortTitle(s.title)}»: ${result === 'ok' ? 'в норме' : 'не в норме'}${text ? ' — ' + text : ''}`)
     try {
       const r = await api.stepResult(convId, s.idx, result, text, lang)
       setSteps(r.steps)
+      if (r.summary) setSummary(r.summary)
       onTurn?.(r)
     } catch (e) { onTurn?.({ error: e.message }) }
   }
@@ -77,11 +100,10 @@ export function StepsPanel({ convId, refreshKey, lang, busy, onTurnStart, onTurn
       onEnd: () => setListening(false), onError: () => setListening(false),
     })
   }
-  const checked = steps.filter((s) => s.result).length
-  const fails = steps.filter((s) => s.result === 'fail').length
   return (
     <section className="steps card-box">
-      <h4>📒 Ход ремонта: проверено {checked} из {steps.length}{fails ? ` · не в норме: ${fails}` : ''}</h4>
+      <h4>📒 Ход ремонта</h4>
+      {summary && <RepairSummary s={summary} />}
       {steps.map((s) => {
         const long = (s.title + s.items.join(' ')).length > 160
         return (

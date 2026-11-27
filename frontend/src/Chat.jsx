@@ -20,6 +20,7 @@ export default function Chat({ conv, config, lang }) {
   const [listening, setListening] = useState(false)
   const [speaking, setSpeaking] = useState(null)
   const [showRu, setShowRu] = useState({})
+  const [stepsKey, setStepsKey] = useState(0)  // обновить сводку ремонта после заявки
   const stopRef = useRef(null)
   const [fromVoice, setFromVoice] = useState(false)
   useBack(Boolean(page), () => setPage(null))
@@ -110,7 +111,7 @@ export default function Chat({ conv, config, lang }) {
     } catch (e) { alert(e.message) }
   }
 
-  const onTicket = (ticketId) => setMessages((m) => [...m, { role: 'system', text: `✅ Заявка ${ticketId} создана` }])
+  const onTicket = (ticketId, text) => { setMessages((m) => [...m, { role: 'system', text: text || `✅ Заявка ${ticketId} создана` }]); setStepsKey((k) => k + 1) }
 
   const links = {
     a: ({ href, children }) => {
@@ -155,7 +156,7 @@ export default function Chat({ conv, config, lang }) {
                   )}
                 </div>
                 {m.diagnosis && i === lastDiagIdx && (
-                  <StepsPanel convId={conv.conversation_id} refreshKey={i} lang={lang} busy={busy}
+                  <StepsPanel convId={conv.conversation_id} refreshKey={`${i}-${stepsKey}`} lang={lang} busy={busy}
                     onTurnStart={(t) => { setMessages((ms) => [...ms, { role: 'user', text: t }]); setBusy(true) }}
                     onTurn={(r) => {
                       setBusy(false)

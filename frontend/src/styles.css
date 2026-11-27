@@ -277,3 +277,7 @@ details.where > summary h4::after { content: ' ▸'; color: var(--accent); }
 details.where[open] > summary h4::after { content: ' ▾'; }
 .ticket-btn { margin-top: 10px; width: 100%; min-height: 52px; border: none; border-radius: 12px; background: var(--accent);
   color: var(--accent-text, #fff); font-size: 17px; font-weight: 800; }
+
+.repair-summary { margin: 6px 0 4px; padding: 10px 12px; border-radius: 10px; background: var(--warn); border: 1px solid var(--warn-b);
+  display: flex; flex-direction: column; gap: 4px; font-size: 15px; }
+.repair-summary.done { background: var(--ok); border-color: var(--ok-b); }

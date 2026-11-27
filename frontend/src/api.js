@@ -30,6 +30,7 @@ export const api = {
   supportRequests: () => request('GET', '/api/support_requests'),
   journal: (vehicleId) => request('GET', `/api/vehicles/${vehicleId}/journal`),
   steps: (id) => request('GET', `/api/conversations/${id}/steps`),
+  summary: (id) => request('GET', `/api/conversations/${id}/summary`),
   markStep: (id, idx, done) => request('POST', `/api/conversations/${id}/steps/${idx}`, { done }),
   stepResult: (id, idx, result, comment, lang) => request('POST', `/api/conversations/${id}/steps/${idx}/result`, { result, comment: comment || null, lang }),
 }
