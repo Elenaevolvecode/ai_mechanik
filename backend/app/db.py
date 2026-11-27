@@ -71,6 +71,18 @@ CREATE TABLE IF NOT EXISTS answer_cache (
     state_json TEXT NOT NULL,
     PRIMARY KEY (vehicle_id, session_id, cache_key)
 );
+CREATE TABLE IF NOT EXISTS support_requests (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    number TEXT,
+    created_at TEXT NOT NULL,
+    mechanic TEXT,
+    conversation_id TEXT,
+    vehicle_id TEXT NOT NULL,
+    session_id TEXT,
+    question TEXT,
+    payload_json TEXT,
+    status TEXT NOT NULL           -- new | sent_to_manufacturer | answered
+);
 CREATE INDEX IF NOT EXISTS ix_diag_vehicle ON diagnoses(vehicle_id);
 CREATE INDEX IF NOT EXISTS ix_tickets_vehicle ON tickets(vehicle_id);
 CREATE INDEX IF NOT EXISTS ix_log_conv ON agent_log(conversation_id);

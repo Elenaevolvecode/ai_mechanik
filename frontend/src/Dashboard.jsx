@@ -44,6 +44,27 @@ function WarmupButton() {
   )
 }
 
+function SupportRequests() {
+  const [rows, setRows] = useState(null)
+  useEffect(() => { fetch('/api/support_requests').then((r) => r.json()).then(setRows).catch(() => setRows([])) }, [])
+  if (!rows) return null
+  return (
+    <section className="card-box support-list">
+      <h3>📨 Запросы в техподдержку</h3>
+      <div className="muted small">Противоречия в руководствах, которые нельзя разрешить по самим руководствам. Техподдержка передаёт их производителю двигателя.</div>
+      {rows.length ? rows.map((r) => (
+        <details key={r.number} className="support-item">
+          <summary><b>{r.number}</b> · {r.vehicle_id} · {fmt(r.created_at)}{r.mechanic ? ` · ${r.mechanic}` : ''} · {r.status === 'new' ? 'новый' : r.status}</summary>
+          <div><b>Вопрос:</b> {r.question || '—'}</div>
+          <div className="muted">{r.payload?.vehicle?.make} {r.payload?.vehicle?.model || ''} · {r.payload?.vehicle?.engine_model} · проверка {r.session_id}</div>
+          <ol>{(r.payload?.quotes || []).map((q, i) => <li key={i}>«{q.quote}» — {q.manual}, стр. {q.pdf_page}</li>)}</ol>
+          <div className="muted small">Кому: {r.payload?.send_to}</div>
+        </details>
+      )) : <div className="muted">Запросов пока нет</div>}
+    </section>
+  )
+}
+
 export default function Dashboard({ onOpenChat }) {
   const [data, setData] = useState(null)
   const [filter, setFilter] = useState('problem')
@@ -122,6 +143,7 @@ export default function Dashboard({ onOpenChat }) {
           </button>
         ))}
       </div>
+      <SupportRequests />
       <WarmupButton />
     </main>
   )

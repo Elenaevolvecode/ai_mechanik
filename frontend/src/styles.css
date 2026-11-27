@@ -208,3 +208,12 @@ button { font: inherit; cursor: pointer; }
 .urg-opt.active.high { border-color: var(--bad-b); background: var(--bad); }
 .urg-opt.active.medium { border-color: var(--warn-b); background: var(--warn); }
 .urg-opt.active.low { border-color: var(--ok-b); background: var(--ok); }
+
+.support-btn { margin-top: 10px; width: 100%; min-height: 48px; border-radius: 12px; border: 2px solid var(--warn-b);
+  background: var(--warn); font-weight: 700; color: inherit; }
+.support-done { margin-top: 10px; padding: 10px; border-radius: 10px; background: var(--ok); }
+.support-list h3 { margin: 0 0 4px; }
+.support-item { padding: 8px 0; border-top: 1px solid var(--border); }
+.support-item summary { cursor: pointer; }
+.support-item ol { padding-left: 20px; }
+.support-list { padding: 12px 14px; }

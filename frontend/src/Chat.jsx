@@ -101,6 +101,14 @@ export default function Chat({ conv, config, lang }) {
     setBusy(false)
   }
 
+  const support = async (i) => {
+    try {
+      const r = await api.support(conv.conversation_id, i)
+      setMessages((ms) => ms.map((x, j) => (j === i ? { ...x, support_request: r } : x)).concat(
+        r.already_created ? [] : [{ role: 'system', text: `📨 Запрос в техподдержку ${r.number} создан — его передадут производителю двигателя` }]))
+    } catch (e) { alert(e.message) }
+  }
+
   const onTicket = (ticketId) => setMessages((m) => [...m, { role: 'system', text: `✅ Заявка ${ticketId} создана` }])
 
   const links = {
@@ -144,6 +152,11 @@ export default function Chat({ conv, config, lang }) {
                     <button onClick={() => setShowRu({ ...showRu, [i]: !showRu[i] })}>{showRu[i] ? '🌐 Перевод' : '🇷🇺 Оригинал по-русски'}</button>
                   )}
                 </div>
+                {m.contradiction && (
+                  m.support_request
+                    ? <div className="support-done">📨 Запрос в техподдержку <b>{m.support_request.number}</b> создан</div>
+                    : <button className="support-btn" disabled={busy} onClick={() => support(i)}>📨 Запрос в техподдержку</button>
+                )}
                 {m.ticket_refusal && <RefusalCard refusal={m.ticket_refusal} />}
                 {m.drafts?.map((d) => (
                   <DraftCard key={d.draft_id} draft={d} onTicket={onTicket} onOpenPage={setPage} config={config} />

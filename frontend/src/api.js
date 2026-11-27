@@ -1,7 +1,13 @@
+export const getMechanic = () => { try { return JSON.parse(localStorage.getItem('mechanic') || 'null') } catch { return null } }
+
 async function request(method, url, body) {
+  const me = getMechanic()
+  const headers = {}
+  if (body) headers['Content-Type'] = 'application/json'
+  if (me?.name) headers['X-Mechanic'] = encodeURIComponent(me.name)
   const r = await fetch(url, {
     method,
-    headers: body ? { 'Content-Type': 'application/json' } : undefined,
+    headers,
     body: body ? JSON.stringify(body) : undefined,
   })
   const data = await r.json().catch(() => ({}))
@@ -18,6 +24,8 @@ export const api = {
   ack: (id) => request('POST', `/api/conversations/${id}/ack_low_confidence`),
   confirm: (draftId, urgency) => request('POST', `/api/drafts/${draftId}/confirm`, urgency ? { urgency } : undefined),
   cancel: (draftId) => request('POST', `/api/drafts/${draftId}/cancel`),
+  support: (id, messageIndex) => request('POST', `/api/conversations/${id}/support_requests`, { message_index: messageIndex }),
+  supportRequests: () => request('GET', '/api/support_requests'),
 }
 
 export const pageUrl = (manualId, page) => `/api/manuals/${manualId}/pages/${page}.png`

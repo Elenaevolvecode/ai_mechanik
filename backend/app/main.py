@@ -2,7 +2,9 @@
 from functools import lru_cache
 
 import pymupdf
-from fastapi import FastAPI, HTTPException
+import json
+
+from fastapi import FastAPI, Header, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
@@ -16,7 +18,7 @@ from .policy import URGENCY_MEANING
 from .fleet_status import fleet_summary
 from .history import vehicle_history
 from .manuals import BY_ID, MANUALS, manual_path, manuals_for_engine
-from .tools import Conversation, ToolError, cancel_draft, submit_draft
+from .tools import Conversation, ToolError, cancel_draft, create_support_request, submit_draft
 
 app = FastAPI(title="Цифровой механик", version="0.1")
 app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
@@ -142,6 +144,35 @@ def ack_low_confidence(conversation_id: str):
     conv.save()
     log_step(conv.id, None, "ack", "low_confidence", decision=conv.assessment.get("decision"))
     return run_turn(conv, "Я понимаю, что уверенность модели низкая, и всё равно прошу создать заявку на дефектовку.")
+
+
+class SupportRequest(BaseModel):
+    message_index: int | None = None
+
+
+@app.post("/api/conversations/{conversation_id}/support_requests")
+def support_request(conversation_id: str, req: SupportRequest | None = None,
+                    x_mechanic: str | None = Header(default=None)):
+    """«Запрос в техподдержку» по неразрешимому противоречию в руководствах."""
+    conv = _conv(conversation_id)
+    try:
+        return create_support_request(conv, req.message_index if req else None, _mechanic_name(x_mechanic))
+    except ToolError as e:
+        raise HTTPException(409, str(e))
+
+
+@app.get("/api/support_requests")
+def support_requests(vehicle_id: str | None = None):
+    rows = db.query("SELECT * FROM support_requests" + (" WHERE vehicle_id = ?" if vehicle_id else "") +
+                    " ORDER BY id DESC", (vehicle_id,) if vehicle_id else ())
+    for r in rows:
+        r["payload"] = json.loads(r.pop("payload_json") or "{}")
+    return rows
+
+
+def _mechanic_name(x: str | None) -> str | None:
+    from urllib.parse import unquote
+    return unquote(x).strip()[:80] or None if x else None
 
 
 @app.post("/api/admin/warmup")

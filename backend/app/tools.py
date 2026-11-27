@@ -117,6 +117,43 @@ class Conversation:
                    (db.dumps(self.state()), db.now(), self.id))
 
 
+# ---------- запросы в техподдержку (неразрешимые противоречия) ----------
+
+_QUOTE_CITE = re.compile(r"«([^»]{8,})»\s*\[([^\]]+)\]\(page:([\w-]+)/(\d+)\)")
+
+
+def create_support_request(conv: Conversation, message_index: int | None = None, mechanic: str | None = None) -> dict:
+    """Запрос в техподдержку по противоречию в руководствах: машина, вопрос, обе цитаты со страницами. Реального API
+    нет — запрос хранится в БД с номером и временем и показывается на панели главного механика."""
+    idx = message_index if message_index is not None else max(
+        (i for i, m in enumerate(conv.ui) if m.get("contradiction")), default=None)
+    if idx is None or not (0 <= idx < len(conv.ui)) or not conv.ui[idx].get("contradiction"):
+        raise ToolError("В этом ответе нет противоречия в руководствах")
+    msg = conv.ui[idx]
+    if msg.get("support_request"):
+        return {**msg["support_request"], "already_created": True}
+    question = next((m.get("text") for m in reversed(conv.ui[:idx]) if m.get("role") == "user"), "")
+    text = msg.get("text_ru") or msg.get("text", "")
+    quotes = [{"quote": q, "manual": BY_ID[mid].designation if mid in BY_ID else label, "pdf_page": int(p)}
+              for q, label, mid, p in _QUOTE_CITE.findall(text)]
+    v = conv.vehicle
+    payload = {"vehicle": {k: v.get(k) for k in ("vehicle_id", "make", "model", "engine_model", "garage_no")},
+               "session_id": conv.session_id, "question": question, "quotes": quotes,
+               "agent_answer": text[:2000], "send_to": f"производитель двигателя {v.get('engine_model')}"}
+    rid = db.execute("INSERT INTO support_requests(created_at, mechanic, conversation_id, vehicle_id, session_id, question, "
+                     "payload_json, status) VALUES (?,?,?,?,?,?,?,?)",
+                     (db.now(), mechanic, conv.id, conv.vehicle_id, conv.session_id, question, db.dumps(payload), "new"))
+    number = f"SR-{rid:04d}"
+    db.execute("UPDATE support_requests SET number = ? WHERE id = ?", (number, rid))
+    info = {"number": number, "created_at": db.now(), "quotes": len(quotes)}
+    msg["support_request"] = info
+    conv.ui.append({"role": "system", "kind": "support", "text": f"📨 Запрос в техподдержку {number} создан — "
+                    f"его передадут производителю двигателя", "number": number})
+    conv.save()
+    log_step(conv.id, None, "support_request", number, mechanic=mechanic, payload=payload)
+    return info
+
+
 # ---------- реализации ----------
 
 def get_diagnosis(conv: Conversation) -> dict:
@@ -264,16 +301,19 @@ def search_manual(conv: Conversation, queries: list | None = None, query: str | 
                      "с переформулировкой, потом: «В найденных страницах руководства ответа нет»."),
             **({"compare_documents": (f"Найдены страницы из разных документов ({' и '.join(sorted({r['manual'] for r in results}))}). "
                                       "Сравни их по условиям, срокам и цифрам ТОЛЬКО для одной и той же детали и операции (разные "
-                                      "детали — не противоречие). Если для одной детали требования расходятся — это противоречие: приведи обе формулировки дословно со ссылками, напиши «В руководствах "
-                                      "противоречие», посоветуй уточнить у специалиста или производителя, безопасный вариант — "
-                                      "только как «Рекомендация:».")}
+                                      "детали — не противоречие). Если для одной детали требования расходятся — это противоречие: "
+                                      "приведи обе формулировки дословно со ссылками, напиши «В руководствах противоречие»; решение, "
+                                      "если его можно вывести из руководства, — «Рекомендация: … — потому что …»; иначе — кнопка "
+                                      "«Запрос в техподдержку».")}
                if len({r["manual"] for r in results}) > 1 else {}),
             **({"contradictions": contr,
                 "contradiction_note": ("ОБЯЗАТЕЛЬНО: в руководствах противоречие. Начни ответ словами «В руководствах "
                                        "противоречие:» и приведи обе цитаты дословно с их ссылками. Не подавай ни одну "
-                                       "формулировку как факт — ни до, ни после цитат. Затем строкой для механика: «Уточните "
-                                       "у специалиста или производителя для вашей модификации двигателя.» Безопасный вариант — "
-                                       "только отдельной строкой «Рекомендация: …» (это совет, не цитата руководства).")}
+                                       "формулировку как факт. К специалисту или производителю не отсылай: механик сам "
+                                       "специалист. Решение, если его можно вывести из руководства (условие, которое допускают "
+                                       "обе формулировки, или более строгое требование), — отдельной строкой «Рекомендация: … — "
+                                       "потому что …». Иначе: «Вывести решение из руководства нельзя — нажмите «Запрос в "
+                                       "техподдержку»».")}
                if (contr := find_contradictions([(r["manual"], r["pdf_page"]) for r in results])) else {}),
             **_resolution_hints([(r["manual"], r["pdf_page"]) for r in results])}
 
@@ -355,9 +395,9 @@ def recommendation_text(conv: Conversation, reasons: list[str]) -> str:
         lines.append(f"Признаки: {d['description']}")
     lines.append("Заявка в ТОиР не оформлена: " + "; ".join(reasons))
     if a.get("decision") in ("recheck", "mismatch", "failed"):
-        lines.append("Рекомендуется: повторная диагностика" + ("; при подтверждении — дефектовка узла специалистом." if a.get("decision") != "failed" else "."))
+        lines.append("Рекомендуется: повторная диагностика" + ("; при подтверждении — дефектовка узла." if a.get("decision") != "failed" else "."))
     else:
-        lines.append("Рекомендуется: дефектовка узла специалистом.")
+        lines.append("Рекомендуется: дефектовка узла.")
     return "\n".join(lines)
 
 

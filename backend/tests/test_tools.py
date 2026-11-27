@@ -310,3 +310,28 @@ def test_general_knowledge_without_numbers():
     out = strip_general_numbers(r)
     assert "100" not in out and "подтекании" in out and "Конец." in out
     assert strip_general_numbers("Не из руководства: 100 Н·м.\nx") == "x"
+
+
+def test_support_request_from_contradiction():
+    """Неразрешимое противоречие → «Запрос в техподдержку»: машина, вопрос, обе цитаты со страницами, номер в БД."""
+    c = _conv("M333YK47", "S-0005")
+    c.ui += [{"role": "user", "text": "Когда регулировать тепловые зазоры?"},
+             {"role": "assistant", "contradiction": True, "text":
+              "В руководствах противоречие:\n«регулировку производить на холодном двигателе или менее чем через 15 минут» "
+              "[236-3902150-Б РЭ, стр. 31](page:yamz236_re/31)\n«на холодном двигателе или не ранее, чем через 15 минут после "
+              "его остановки» [236.01.01 РК, стр. 276](page:yamz236_rk/276)"}]
+    c.save()
+    info = tools.create_support_request(c, None, "Иванов")
+    assert info["number"].startswith("SR-") and info["quotes"] == 2
+    row = tools.db.query("SELECT * FROM support_requests WHERE number = ?", (info["number"],))[0]
+    assert row["mechanic"] == "Иванов" and row["vehicle_id"] == "M333YK47" and "тепловые" in row["question"]
+    again = tools.create_support_request(tools.Conversation.load(c.id), None, "Иванов")
+    assert again["already_created"] and again["number"] == info["number"]
+
+
+def test_support_request_needs_contradiction():
+    import pytest
+    c = _conv("M333YK47", "S-0005")
+    c.ui.append({"role": "assistant", "text": "Норма 22,6 МПа"})
+    with pytest.raises(tools.ToolError):
+        tools.create_support_request(c)
