@@ -33,13 +33,15 @@ def cached_tokens(usage) -> int:
 
 
 def missing_settings() -> list[str]:
+    if settings.llm_provider == "local":  # свой сервер: достаточно адреса (ключ — если сервер его требует)
+        return [] if settings.yandex_base_url else ["YANDEX_BASE_URL"]
     return [name for name, val in (("YANDEX_API_KEY", settings.yandex_api_key),
                                    ("YANDEX_FOLDER_ID", settings.yandex_folder_id)) if not val]
 
 
 def _uri(scheme: str, name: str) -> str:
     name = name.strip()
-    if "://" in name:
+    if "://" in name or settings.llm_provider == "local":
         return name
     if "/" not in name:  # имена моделей в Yandex AI Studio идут с версией: yandexgpt-5.1/latest
         name += "/latest"
@@ -64,6 +66,8 @@ def embed_model_name(kind: str) -> str:
 
 def client():
     from openai import OpenAI
+    if settings.llm_provider == "local":
+        return OpenAI(api_key=settings.yandex_api_key or "local", base_url=settings.yandex_base_url, max_retries=3)
     return OpenAI(
         api_key=settings.yandex_api_key,
         base_url=settings.yandex_base_url,

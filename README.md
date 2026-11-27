@@ -201,6 +201,7 @@ data/index/              поисковый индекс — НЕ в git, стр
 | `YANDEX_API_KEY` | API-ключ сервисного аккаунта Yandex Cloud (роль `ai.languageModels.user`) |
 | `YANDEX_FOLDER_ID` | ID каталога в Yandex Cloud |
 | `YANDEX_BASE_URL` | Адрес OpenAI-совместимого API, по умолчанию `https://ai.api.cloud.yandex.net/v1` |
+| `LLM_PROVIDER` | `yandex` (по умолчанию) или `local` — свой OpenAI-совместимый сервер (коробочная версия, vLLM с открытой Qwen): имена моделей как есть, каталог не нужен |
 | `YANDEX_CHAT_MODEL` | Модель агента: `yandexgpt-5.1/latest` → `gpt://<каталог>/yandexgpt-5.1/latest` (без версии добавляется `/latest`), можно полный URI. Доступные в каталоге модели: `GET {YANDEX_BASE_URL}/models` |
 | `YANDEX_EMBED_WORKERS` | Параллельных запросов при индексации (8): API эмбеддингов принимает один текст за запрос |
 | `YANDEX_EMBED_DOC_MODEL`, `YANDEX_EMBED_QUERY_MODEL` | Эмбеддинги фрагментов и запросов: `text-search-doc/latest`, `text-search-query/latest` |

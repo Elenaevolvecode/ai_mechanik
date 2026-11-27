@@ -387,3 +387,12 @@ def test_repair_journal_handover():
     assert conv["steps_done"] == 1 and conv["steps_total"] == 2 and conv["mechanics"] == ["Иванов"]
     kinds = {(e["kind"], e["who"]) for e in j["events"]}
     assert ("step", "Иванов") in kinds and ("ticket", "Петров") in kinds
+
+
+def test_local_provider_uses_names_as_is(monkeypatch):
+    """Коробочная версия: свой OpenAI-совместимый сервер (vLLM), имена моделей без gpt://<каталог>/."""
+    from app import yandex
+    monkeypatch.setattr(yandex.settings, "llm_provider", "local")
+    monkeypatch.setattr(yandex.settings, "yandex_chat_model", "Qwen/Qwen3-30B-A3B")
+    monkeypatch.setattr(yandex.settings, "yandex_base_url", "http://llm:8000/v1")
+    assert yandex.chat_model_uri() == "Qwen/Qwen3-30B-A3B" and yandex.missing_settings() == []

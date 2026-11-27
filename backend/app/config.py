@@ -24,6 +24,9 @@ class Settings:
     yandex_api_key: str = os.getenv("YANDEX_API_KEY", "")
     yandex_folder_id: str = os.getenv("YANDEX_FOLDER_ID", "")
     yandex_base_url: str = os.getenv("YANDEX_BASE_URL", "https://ai.api.cloud.yandex.net/v1").rstrip("/")
+    # yandex — Yandex AI Studio; local — свой OpenAI-совместимый сервер (коробочная версия: vLLM с открытой Qwen):
+    # имена моделей передаются как есть, без gpt://<каталог>/, ключ — обычный Bearer, YANDEX_FOLDER_ID не нужен
+    llm_provider: str = os.getenv("LLM_PROVIDER", "yandex").strip().lower()
     # Короткое имя (yandexgpt-5.1) разворачивается в gpt://<каталог>/yandexgpt-5.1; полный URI берётся как есть
     yandex_chat_model: str = os.getenv("YANDEX_CHAT_MODEL", "qwen3.6-35b-a3b/latest")
     # Модель для перевода ответа на язык механика (по умолчанию — та же, что для агента)
