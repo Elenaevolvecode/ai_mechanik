@@ -245,7 +245,18 @@ def step_result(conversation_id: str, idx: int, req: StepResultRequest, x_mechan
     except KeyError as e:
         raise HTTPException(404, str(e))
     log_step(conv.id, None, "repair_step", str(idx), result=req.result, comment=req.comment, mechanic=name)
-    shown, note = result_turn_text(conv, idx)
+    procedure = []
+    if req.result == "fail":  # страница с процедурой регулировки этого узла — для заявки (таблица нормы — второй ссылкой)
+        from .tools import find_procedure_pages
+        st = conversation_steps(conv)[idx]
+        excl = [[c_["label"].rsplit(", стр.", 1)[0], c_["pdf_page"]] for c_ in st["cites"]]
+        try:
+            procedure = find_procedure_pages(conv, st["title"], req.comment, exclude=excl)
+        except Exception as e:  # поиск не обязателен для сохранения результата
+            log_step(conv.id, None, "error", "find_procedure_pages", error=str(e))
+        conv.procedure_refs = procedure
+        conv.save()
+    shown, note = result_turn_text(conv, idx, procedure)
     row = _mechanic_row(name) if name else None
     turn = run_turn(conv, shown, req.lang, mechanic=name, level=(row or {}).get("level"), agent_note=note)
     return {"steps": conversation_steps(Conversation.load(conv.id)), "user_text": shown, **turn}

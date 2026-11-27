@@ -269,7 +269,7 @@ def test_unverified_quote_line_removed():
     from app.agent import drop_unverified_quotes
     reply = "Прямого запрета нет.\n«При стуке немедленно остановить двигатель» [РЭ, стр. 52](page:yamz236_re/52).\nПерегнать можно."
     out = drop_unverified_quotes(reply, ["При стуке немедленно остановить двигатель"])
-    assert "немедленно" not in out and "Перегнать можно." in out and "убрана" in out
+    assert "немедленно" not in out and "Перегнать можно." in out and "убрана" not in out  # механику пометку не показываем
 
 
 def test_button_names_are_not_quotes():
@@ -622,3 +622,38 @@ def test_drop_empty_sections():
     r = "**Что это значит**\nУгол сбит.\n\n**Работа**\n\n**Заявка**\nОформить заявку?\n\n⚠️ Часть ответа убрана."
     out = drop_empty_sections(r)
     assert "**Работа**" not in out and "**Что это значит**" in out and "**Заявка**\nОформить заявку?" in out
+
+
+def test_fix_page_links_designation_to_id():
+    from app.agent import fix_page_links
+    r = "Норма: «15» [236.01.01 РК, стр. 13](page:236.01.01 РК/13) и [x](page:yamz236_re/31), [y](page:неизвестно/5)."
+    out = fix_page_links(r)
+    assert "(page:yamz236_rk/13)" in out and "(page:yamz236_re/31)" in out and "неизвестно" not in out and "[y]" not in out
+
+
+def test_unsourced_steps_dropped():
+    from app.agent import drop_unsourced_steps
+    r = ("**Что сделать**\n1. Проверка ТНВД: осмотрите насос на предмет течи и проверьте натяжение ремня.\n"
+         "Зачем: чтобы убедиться, что насос подаёт 230 кгс.\n"
+         "2. Проверить давление начала впрыскивания: «22,6+0,8 МПа» [РЭ, стр. 37](page:yamz236_re/37)\n"
+         "Зачем: от давления зависит распыл топлива, норма 22,6.\n\n**Запчасти**\n—")
+    out, removed = drop_unsourced_steps(r)
+    assert "ремня" not in out and removed and out.count("1. Проверить давление") == 1
+    assert "Зачем: от давления зависит распыл топлива" in out and "22,6." not in out.split("Зачем:")[1]
+    out2, _ = drop_unsourced_steps("**Что сделать**\n1. Осмотреть насос.\n\n**Запчасти**\n—")
+    assert "дефектовка узла" in out2
+
+
+def test_ticket_gets_procedure_page_first():
+    c = _conv("A101AA01", "S-1002")
+    tools.search_manual(c, "угол опережения впрыска топлива проверка и регулировка метки")
+    proc = [p for p in c.seen_pages if p[1] == 31]
+    if not proc:
+        import pytest
+        pytest.skip("нет индекса")
+    c.procedure_refs = proc
+    table = next(p for p in c.seen_pages if tools.page_evidence(c, p[0], p[1])[0] and p[1] != 31)
+    res = tools.create_ticket(c, "Сбит угол опережения", ["Отрегулировать угол опережения впрыска"], [],
+                              [{"manual": table[0], "pdf_page": table[1]}])
+    refs = res["draft"]["references"]
+    assert refs[0]["pdf_page"] == 31 and any(r["pdf_page"] == table[1] for r in refs)

@@ -88,9 +88,10 @@ SYSTEM_DYNAMIC = """Машина: {vehicle_id}, {make} {model}, {vehicle_type}. 
 LEVEL_HINTS = {
     "expert": ("\nМеханик ОПЫТНЫЙ — только главное: нормативы цитатой со ссылкой, шаги по одной строке, без очевидных "
                "пояснений и без объяснения, зачем это делать. В каждом блоке карточки — 1–2 строки."),
-    "novice": ("\nМеханик НОВИЧОК — подробно на каждом шаге: что сделать, зачем, каким инструментом, на что смотреть и что "
-               "считать нормой (норматив — цитатой со ссылкой); простые слова, термины поясняй в скобках. Правила о цифрах "
-               "и цитатах те же: всё, чего нет в найденных фрагментах, — только «Гипотеза:» или «Не из руководства:» без чисел."),
+    "novice": ("\nМеханик НОВИЧОК — те же шаги, что и опытному: каждый шаг «Что сделать» — из найденных страниц руководства "
+               "с цитатой и ссылкой (шаг без ссылки бэкенд удалит). К шагу можно добавить отдельную строку «Зачем: …» — "
+               "пояснение простыми словами, без чисел и без порядка работ. Свои шаги, инструменты и операции, которых нет "
+               "в найденных фрагментах, не придумывай."),
 }
 
 
@@ -310,6 +311,7 @@ def run_turn(conv: Conversation, user_text: str, lang: str | None = None, voice:
                                       "content": json.dumps(result, ensure_ascii=False, default=str)})
         if reply is not None:
             reply = _clean_reply(reply)
+            reply = fix_page_links(reply)                          # [док, стр. N](page:<обозначение>/N) → page:<id>/N
             reply, removed = drop_unseen_cites(conv, reply)       # проверки — по русскому оригиналу
             if removed:
                 log_step(conv.id, turn_id, "fix", "removed_cites", removed=removed)
@@ -326,6 +328,9 @@ def run_turn(conv: Conversation, user_text: str, lang: str | None = None, voice:
             if unverified:
                 log_step(conv.id, turn_id, "quote_check", unverified=unverified)
                 reply = drop_unverified_quotes(reply, unverified)
+            reply, dropped_steps = drop_unsourced_steps(reply)
+            if dropped_steps:
+                log_step(conv.id, turn_id, "fix", "removed_unsourced_steps", removed=dropped_steps)
             reply = drop_empty_sections(reply)
             translated = _ensure_language(conv, turn_id, user_text, reply)
             if translated != reply:
@@ -515,8 +520,7 @@ def drop_unsupported_norms(conv: Conversation, reply: str) -> tuple[str, list[st
     if not removed:
         return reply, []
     text = "\n".join(kept).strip()
-    text += ("\n\n⚠️ Часть ответа убрана: в ней были цифры, которых нет в найденных страницах руководства. "
-             "Нормативы — только из руководства на этот двигатель.")
+    # механику пометку не показываем: удалённое пишется в журнал шагов (removed_unsupported_norms)
     return text, removed
 
 
@@ -664,6 +668,68 @@ UI_PHRASES = {"Всё равно создать заявку", "Подтверд
               "Прогрев перед демо"}
 
 
+_ANY_PAGE_LINK = re.compile(r"\]\(page:([^)]+?)/(\d+)\)")
+
+
+def fix_page_links(reply: str) -> str:
+    """Модель иногда пишет ссылку с обозначением документа вместо id (page:236.01.01 РК/13) — такая разметка не
+    рендерится кнопкой. Приводим к page:<id>/N; неузнаваемый документ — ссылку убираем, подпись оставляем."""
+    from .manuals import BY_DESIGNATION, BY_ID
+
+    def repl(m):
+        ref, page = m.group(1).strip(), m.group(2)
+        if ref in BY_ID:
+            return m.group(0)
+        mid = BY_DESIGNATION[ref].id if ref in BY_DESIGNATION else next(
+            (d.id for name, d in BY_DESIGNATION.items() if ref.lower() in name.lower() or name.lower() in ref.lower()), None)
+        return f"](page:{mid}/{page})" if mid else "]"
+    out = _ANY_PAGE_LINK.sub(repl, reply)
+    return re.sub(r"\[([^\]]*)\](?!\()", r"\1", out) if out != reply else out
+
+
+_TODO_HEAD = re.compile(r"^\s*(?:#+\s*)?\*\*\s*(что\s+сделать|что\s+делать|что\s+проверить|проверки|шаги)[^*]*\*\*\s*:?\s*(.*)$", re.I)
+_NUM_STEP = re.compile(r"^\s*(\d+)[.)]\s+")
+
+
+def drop_unsourced_steps(reply: str) -> tuple[str, list[str]]:
+    """В блоке «Что сделать» каждый шаг — из руководства со ссылкой на страницу (в обоих режимах). Шаг без ссылки
+    выбрасывается целиком; «Зачем:» — пояснение без чисел. Шаги перенумеровываются."""
+    lines = reply.split("\n")
+    out, removed, i = [], [], 0
+    while i < len(lines):
+        m = _TODO_HEAD.match(lines[i])
+        if not m:
+            out.append(lines[i]); i += 1
+            continue
+        out.append(lines[i]); i += 1
+        block = []
+        while i < len(lines) and not _SECTION_HEAD.match(lines[i]):
+            block.append(lines[i]); i += 1
+        steps, pre = [], []
+        for ln in block:
+            if _NUM_STEP.match(ln):
+                steps.append([ln])
+            elif steps:
+                steps[-1].append(ln)
+            else:
+                pre.append(ln)
+        kept, n = [], 0
+        for st in steps:
+            body = [ln for ln in st if ln.strip()]
+            if any(_PAGE_LINK.search(ln) for ln in body):
+                n += 1
+                st[0] = _NUM_STEP.sub(f"{n}. ", st[0], count=1)
+                st = [re.sub(r"(зачем\s*:.*)", lambda mm: re.sub(r"\s*\d+(?:[.,]\d+)?\s*\S*", "", mm.group(1))
+                             if re.search(r"\d", mm.group(1)) else mm.group(1), ln, flags=re.I) for ln in st]
+                kept += st
+            else:
+                removed.append(" ".join(x.strip() for x in body)[:300])
+        if steps and not n:
+            kept = ["Шагов со ссылкой на страницу руководства не найдено — рекомендуется дефектовка узла.", ""]
+        out += pre + kept
+    return "\n".join(out), removed
+
+
 def drop_empty_sections(reply: str) -> str:
     """Заголовок **Раздел** без содержимого (например, после удаления неподтверждённой цитаты) убирается."""
     lines = reply.split("\n")
@@ -684,7 +750,7 @@ def drop_unverified_quotes(reply: str, unverified: list[str]) -> str:
     kept = [ln for ln in lines if not any(f"«{q}»" in ln for q in unverified)]
     if len(kept) == len(lines):
         return reply
-    return ("\n".join(kept).strip() + "\n\n⚠️ Часть ответа убрана: цитаты не нашлось на найденных страницах руководства.")
+    return "\n".join(kept).strip()   # пометку механику не показываем: удалённое — в журнале шагов (quote_check)
 
 
 def check_quotes(conv: Conversation, reply: str) -> list[str]:

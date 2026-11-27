@@ -89,6 +89,7 @@ class Conversation:
         self.low_conf_ack: bool = s.get("low_conf_ack", False)    # механик подтвердил заявку при низкой уверенности
         self.mechanic: str | None = s.get("mechanic")             # кто ведёт диалог сейчас (журнал ремонта)
         self.level: str | None = s.get("level")                   # expert | novice — подробность ответов
+        self.procedure_refs: list[list] = s.get("procedure_refs", [])  # страницы процедуры для шага «не в норме»
         self.ticket_requested: bool = False                       # в текущем ходе механик попросил заявку (не хранится)
         self.turn_recommendations: list[str] = []                 # рекомендации по общему условию из поиска этого хода
 
@@ -114,7 +115,8 @@ class Conversation:
     def state(self) -> dict:
         return {"messages": self.messages, "diagnosis": self.diagnosis, "assessment": self.assessment,
                 "seen_pages": self.seen_pages, "ui": self.ui, "lang": self.lang,
-                "low_conf_ack": self.low_conf_ack, "mechanic": self.mechanic, "level": self.level}
+                "low_conf_ack": self.low_conf_ack, "mechanic": self.mechanic, "level": self.level,
+                "procedure_refs": self.procedure_refs}
 
     def save(self):
         db.execute("UPDATE conversations SET state_json = ?, updated_at = ? WHERE conversation_id = ?",
@@ -533,10 +535,41 @@ def validate_ticket(conv: Conversation, conclusion: str, operations: list, spare
     return payload, errors, dropped
 
 
+_PROC_VERBS = re.compile(r"установ\w*|совмест\w*|провер\w*|поверн\w*|вращ\w*|отверн\w*|заверн\w*|затян\w*|ослаб\w*|"
+                         r"регулир\w*|сним\w*|сня\w*|отсоедин\w*|подсоедин\w*|произв\w*", re.IGNORECASE)
+
+
+def find_procedure_pages(conv: Conversation, step_title: str, comment: str | None = None, exclude=()) -> list[list]:
+    """Страницы с ПРОЦЕДУРОЙ проверки/регулировки узла шага (а не таблица с нормой) — для заявки по «не в норме».
+    Поиск по заголовку шага и комментарию механика («метки не совпадают»); страница — доказательство по узлу,
+    не таблица (мало цифр, есть действия)."""
+    title = re.sub(r"[«»:\[\]()]", " ", re.sub(r"\[[^\]]*\]\(page:[^)]*\)", " ", step_title)).strip()
+    title = re.sub(r"\s+", " ", re.sub(r"\d+(?:[.,]\d+)?", " ", title))[:120]
+    queries = [f"{title} проверка и регулировка"] + ([f"{title} {comment}"] if comment else [])
+    res = search_manual(conv, queries)
+    excl = {tuple(x) for x in exclude}
+    scored = []
+    for r in res.get("results", []):
+        key = (r["manual"], r["pdf_page"])
+        if key in excl or not page_evidence(conv, *key)[0]:
+            continue
+        text = " ".join(c["text"] for c in get_index().chunks if (c["manual"], c["pdf_page"]) == key and not c.get("is_ocr"))
+        verbs = len(_PROC_VERBS.findall(text))
+        digits = sum(ch.isdigit() for ch in text) / max(1, len(text))
+        if verbs >= 3 and digits < 0.12:
+            scored.append((verbs - digits * 100, [r["manual"], r["pdf_page"]]))
+    return [k for _, k in sorted(scored, reverse=True)[:2]]
+
+
 def create_ticket(conv: Conversation, conclusion: str, operations: list, spare_parts: list, references: list) -> dict:
     if not conv.ticket_requested:  # F7: заявка — только по команде механика
         return {"created": False, "error": "Механик не просил заявку. Не создавай её сам — закончи ответ и предложи "
                                            "создать заявку, если она уместна."}
+    if conv.procedure_refs:  # заявка по шагу «не в норме»: первой ссылкой — страница процедуры, найденная бэкендом
+        refs = [r for r in (references or []) if isinstance(r, dict)]
+        have = {(_normalize_manual(r.get("manual")), int(r.get("pdf_page") or 0)) for r in refs}
+        add = [{"manual": m, "pdf_page": p} for m, p in conv.procedure_refs if (m, p) not in have]
+        references = add[:1] + refs
     payload, errors, dropped = validate_ticket(conv, conclusion, operations, spare_parts, references)
     if errors:
         fixable = any(e.startswith(("Невалидные ссылки", "Пустой диагноз", "Нет работ")) for e in errors)

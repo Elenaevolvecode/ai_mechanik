@@ -87,7 +87,7 @@ def set_step(conv, idx: int, done: bool | None = None, mechanic: str | None = No
     return conversation_steps(conv)
 
 
-def result_turn_text(conv, idx: int) -> tuple[str, str]:
+def result_turn_text(conv, idx: int, procedure: list | None = None) -> tuple[str, str]:
     """(текст в чате, указание агенту) после результата осмотра: «не в норме» → предложить заявку по этому шагу;
     «в норме» → следующая возможная причина, отклонение не закрывать; все в норме → дефектовка узла."""
     steps = conversation_steps(conv)
@@ -97,6 +97,10 @@ def result_turn_text(conv, idx: int) -> tuple[str, str]:
     shown = f"📋 Шаг {idx + 1} «{st['title'].rstrip(' :')[:80]}»: {res}{comment}"
     cites = ", ".join(f"[{c['label']}](page:{c['manual_id']}/{c['pdf_page']})" for c in st["cites"]) or "страница этого шага в карточке"
     rest = [s for s in steps if not s["result"]]
+    if procedure:
+        from .manuals import BY_DESIGNATION
+        proc = ", ".join(f"[{m}, стр. {p}](page:{BY_DESIGNATION[m].id}/{p})" for m, p in procedure if m in BY_DESIGNATION)
+        cites = f"процедура: {proc}; норма: {cites}"
     if st["result"] == "fail":
         note = (f"[Результат осмотра записан в журнал ремонта. Шаг «{st['text'][:300]}» НЕ В НОРМЕ{comment}. Коротко: что это "
                 f"значит для узла, какая работа нужна по руководству (только цифры и работы из найденных страниц), источник — "
