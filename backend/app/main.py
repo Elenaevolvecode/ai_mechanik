@@ -18,7 +18,7 @@ from .config import settings
 from .policy import URGENCY_MEANING
 from .fleet_status import fleet_summary
 from .history import vehicle_history
-from .journal import (conversation_steps, final_text, next_step_text, repair_summary, result_turn_text, set_step,
+from .journal import (conversation_steps, final_text, repair_summary, result_turn_text, set_step,
                       vehicle_journal)
 from .manuals import BY_ID, MANUALS, manual_path, manuals_for_engine
 from .tools import Conversation, ToolError, cancel_draft, create_support_request, submit_draft
@@ -271,7 +271,8 @@ def step_result(conversation_id: str, idx: int, req: StepResultRequest, x_mechan
     else:
         turn = run_turn(conv, shown, req.lang, mechanic=name, level=(row or {}).get("level"), agent_note=note)
         conv = Conversation.load(conv.id)
-        tail = next_step_text(conv)          # после объяснения и предложения заявки — следующий шаг или итог осмотра
+        # следующий шаг — кнопкой под ответом (не текстом); в тексте — только итог, если осмотр завершён
+        tail = final_text(conv) if repair_summary(conv)["complete"] else ""
         if tail and conv.ui and conv.ui[-1].get("role") == "assistant" and conv.ui[-1].get("text") == turn["message"].get("text"):
             item = conv.ui[-1]
             item["text"] = item["text"].rstrip() + "\n\n" + tail
@@ -283,7 +284,10 @@ def step_result(conversation_id: str, idx: int, req: StepResultRequest, x_mechan
         if conv.ui and conv.ui[-1].get("role") == "assistant":   # кнопка заявки — только в итоге осмотра
             item = conv.ui[-1]
             item["step_result"] = True
-            item["offer_ticket"] = repair_summary(conv)["ticket_offer"]
+            summ_ = repair_summary(conv)
+            item["offer_ticket"] = summ_["ticket_offer"]
+            if summ_["next"]:
+                item["next_step"] = summ_["next"]
             conv.save()
             turn["message"] = item
     conv = Conversation.load(conv.id)
@@ -297,9 +301,10 @@ def _scripted_turn(conv: Conversation, shown: str, note: str, mechanic: str | No
     if summ["complete"]:
         text = f"✅ Записано в журнал: {st_text}.\n\n" + final_text(conv, summ)
     else:
-        text = (f"✅ Записано в журнал: {st_text}. Отклонение по диагностике остаётся — проверяем дальше по руководству.\n\n"
-                + next_step_text(conv))
+        text = f"✅ Записано в журнал: {st_text}. Отклонение по диагностике остаётся — проверяем дальше по руководству."
     item = {"role": "assistant", "text": text, "tools": [], "scripted": True, "step_result": True}
+    if summ["next"]:
+        item["next_step"] = summ["next"]   # кнопка «➡️ Следующий шаг N: …» → к «Ходу ремонта»
     if summ["ticket_offer"]:
         item["offer_ticket"] = True        # итог осмотра: заявка по шагам «не в норме» или на дефектовку узла
     conv.ui += [{"role": "user", "text": shown, "mechanic": mechanic, "ts": db.now()}, item]

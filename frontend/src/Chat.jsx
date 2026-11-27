@@ -178,8 +178,9 @@ export default function Chat({ conv, config, lang }) {
                     ? <div className="support-done">📨 Запрос в техподдержку <b>{m.support_request.number}</b> создан</div>
                     : <button className="support-btn" disabled={busy} onClick={() => support(i)}>📨 Запрос в техподдержку</button>
                 )}
-                {m.step_result && (
-                  <button className="back-steps" onClick={scrollToSteps}>📒 К ходу ремонта{repair && repair.total ? ` (${repair.checked}/${repair.total})` : ''}</button>
+                {m.step_result && (m.next_step
+                  ? <button className="back-steps next" onClick={scrollToSteps}>➡️ Следующий шаг {m.next_step.idx + 1}: {m.next_step.title}</button>
+                  : <button className="back-steps" onClick={scrollToSteps}>📒 К ходу ремонта{repair && repair.total ? ` (${repair.checked}/${repair.total})` : ''}</button>
                 )}
                 {m.offer_ticket && i === messages.length - 1 && !busy && (
                   <button className="ticket-btn" onClick={() => send('Создай заявку')}>📝 Создать заявку</button>

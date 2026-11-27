@@ -708,7 +708,8 @@ def test_ok_result_scripted_next_step_without_ticket(monkeypatch):
     r = TestClient(main.app).post(f"/api/conversations/{c.id}/steps/1/result", json={"result": "ok", "comment": "ТНВД в норме"},
                                   headers={"X-Mechanic": quote("Петров")}).json()
     t = r["message"]["text"]
-    assert "Следующий шаг:** 1. Проверить давление начала впрыскивания" in t and "заявк" not in t.lower()
+    assert "Следующий шаг" not in t and "заявк" not in t.lower()            # следующий шаг — кнопкой, не текстом
+    assert r["message"]["next_step"] == {"idx": 0, "title": "Проверить давление начала впрыскивания"}
     assert not r["message"].get("offer_ticket")
     assert r["summary"]["text"].startswith("Проверено 1 из 3") and "Следующий шаг: 1. Проверить давление начала впрыскивания" in r["summary"]["text"]
 
@@ -775,6 +776,7 @@ def test_ticket_button_only_at_end_of_inspection(monkeypatch):
     cl = TestClient(main.app)
     r = cl.post(f"/api/conversations/{c.id}/steps/1/result", json={"result": "fail"}).json()
     assert not r["message"]["offer_ticket"] and r["message"]["step_result"] and not r["summary"]["ticket_offer"]
+    assert r["message"]["text"] == "Угол сбит. Нужна заявка на регулировку." and r["message"]["next_step"]["idx"] == 0
     cl.post(f"/api/conversations/{c.id}/steps/0/result", json={"result": "ok"})
     r = cl.post(f"/api/conversations/{c.id}/steps/2/result", json={"result": "ok"}).json()
     assert r["message"]["offer_ticket"] and r["summary"]["ticket_offer"] and "Осмотр завершён." in r["message"]["text"]
