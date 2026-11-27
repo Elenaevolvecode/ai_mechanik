@@ -312,6 +312,8 @@ def run_turn(conv: Conversation, user_text: str, lang: str | None = None, voice:
             if dropped_norms:
                 log_step(conv.id, turn_id, "fix", "removed_unsupported_norms", removed=dropped_norms)
             reply = fix_unquoted_bans(conv, reply)
+            reply = fix_time_conditions(reply)
+            reply = apply_backend_recommendations(conv, reply)
             reply = fix_hypothesis_quotes(reply)
             reply = strip_general_numbers(reply)
             reply = keep_sourced_parts(reply)
@@ -544,6 +546,32 @@ def fix_unquoted_bans(conv: Conversation, reply: str) -> str:
     return "\n".join(out)
 
 
+_COND_OUTSIDE = re.compile(
+    r"\s*\(?\s*(?:или\s+)?(?:не\s+ранее|менее|не\s+менее|спустя)?\s*(?:,?\s*чем\s+)?(?:через\s+)?15\s*мин\w*\.?"
+    r"(?:\s+после\s+(?:его\s+)?остановки(?:\s+двигателя)?)?(?:\s*\))?", re.IGNORECASE)
+
+
+def fix_time_conditions(reply: str) -> str:
+    """Вне цитат условие «… через 15 минут после остановки» рядом с «на холодном двигателе» не пересказывается и не
+    склеивается из разных документов: остаётся «на холодном двигателе» (условие, которое допускают оба руководства)."""
+    parts = re.split(r"(«[^»]*»)", reply)
+    for i in range(0, len(parts), 2):  # чётные — текст вне кавычек
+        seg = parts[i]
+        if re.search(r"холодн\w*\s+двигател", seg, re.I) and re.search(r"15\s*мин", seg, re.I):
+            seg = re.sub(r"(холодн\w*\s+двигател\w*)" + _COND_OUTSIDE.pattern, r"\1", seg, flags=re.I)
+        parts[i] = seg
+    return "".join(parts)
+
+
+def apply_backend_recommendations(conv: Conversation, reply: str) -> str:
+    """Если поиск нашёл условие, которое допускают обе формулировки, рекомендацию по нему пишет бэкенд, а не модель."""
+    recs = getattr(conv, "turn_recommendations", None)
+    if not recs or "противоречие" not in reply.lower():
+        return reply
+    lines = [ln for ln in reply.split("\n") if not re.match(r"^\s*(?:\*\*)?рекомендация\s*:", ln, re.I)]
+    return "\n".join(lines).rstrip() + "\n\n" + "\n".join(recs)
+
+
 def strip_general_numbers(reply: str) -> str:
     """«Не из руководства: …» — общие знания без чисел (требование заказчика): предложения с цифрами вырезаются."""
     out = []
@@ -558,7 +586,7 @@ def strip_general_numbers(reply: str) -> str:
     return "\n".join(out)
 
 
-_SECTION_HEAD = re.compile(r"^\s*(?:#+\s*)?\*\*[^*\n]{2,40}\*\*")
+_SECTION_HEAD = re.compile(r"^\s*(?:#+\s*)?\*\*[^*\n]{2,40}\*\*")  # **Заголовок** или **Заголовок:**
 
 
 def keep_sourced_parts(reply: str) -> str:
@@ -567,7 +595,7 @@ def keep_sourced_parts(reply: str) -> str:
     out, i = [], 0
     while i < len(lines):
         line = lines[i]
-        m = re.match(r"^(\s*(?:#+\s*)?\*\*(?:Запчасти|Запасные части)\*\*\s*:?)\s*(.*)$", line, re.I)
+        m = re.match(r"^(\s*(?:#+\s*)?\*\*(?:Запчасти|Запасные части)\s*:?\s*\*\*\s*:?)\s*(.*)$", line, re.I)
         if not m:
             out.append(line)
             i += 1
@@ -581,7 +609,7 @@ def keep_sourced_parts(reply: str) -> str:
         while body and not body[-1].strip():
             trailing.insert(0, body.pop())
         sourced = [b for b in body if _PAGE_LINK.search(b)]
-        out.append(m.group(1))
+        out.append(m.group(1).rstrip())
         out += sourced or ["—"]
         out += trailing or [""]
     return "\n".join(out).rstrip() + ("\n" if reply.endswith("\n") else "")

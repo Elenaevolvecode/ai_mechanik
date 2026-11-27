@@ -427,6 +427,8 @@ def test_contradiction_common_condition():
         pytest.skip("нет индекса")
     out = tools.find_contradictions([(re_, 31), (rk, 269), (rk, 276)])
     assert out and all("холодном" in c.get("common_condition", "") for c in out)
+    only = tools.find_contradictions([(re_, 31), (rk, 269)])   # стр. 276 бэкенд находит сам
+    assert only and only[0]["extra_pages"] == [[rk, 276]] and "холодном" in only[0]["recommendation"]
 
 
 def test_support_button_only_for_unresolved():
@@ -434,3 +436,32 @@ def test_support_button_only_for_unresolved():
     from app import agent
     src = open(agent.__file__, encoding="utf-8").read()
     assert _re.search(r'"рекомендация:" not in low_ru', src)
+
+
+def test_clearance_condition_fixes():
+    from app.agent import apply_backend_recommendations, fix_time_conditions, keep_sourced_parts
+    s1 = "1. Отрегулировать зазоры на холодном двигателе или через 15 мин после остановки: «0,25-0,30 мм» [РЭ, стр. 31](page:yamz236_re/31)."
+    assert "15" not in fix_time_conditions(s1).split("«")[0] and "на холодном двигателе:" in fix_time_conditions(s1)
+    s2 = "Регулировать на холодном двигателе (менее чем через 15 мин после остановки)."
+    assert fix_time_conditions(s2) == "Регулировать на холодном двигателе."
+    assert fix_time_conditions("на холодном двигателе или не ранее чем через 15 минут — потому что") == "на холодном двигателе — потому что"
+    q = "«на холодном двигателе или менее чем через 15 минут после его остановки» [РЭ, стр. 31](page:yamz236_re/31)"
+    assert fix_time_conditions(q) == q  # цитаты не трогаем
+    c = _conv("M333YK47", "S-0005")
+    c.turn_recommendations = ["Рекомендация: регулировать на холодном двигателе — это условие допускают обе формулировки."]
+    out = apply_backend_recommendations(c, "В руководствах противоречие:\n«…»\nРекомендация: не ранее чем через 15 минут — это строже.")
+    assert "строже" not in out and out.endswith("обе формулировки.")
+    assert "**Запчасти:**\n—" in keep_sourced_parts("**Запчасти:** Коромысла, оси.\n\n**Ограничения:** x")
+
+
+def test_backend_recommendation_survives_quote_check():
+    import pytest
+    from app.agent import check_quotes
+    from app.manuals import BY_ID
+    re_, rk = BY_ID["yamz236_re"].designation, BY_ID["yamz236_rk"].designation
+    only = tools.find_contradictions([(re_, 31), (rk, 269)])
+    if not only:
+        pytest.skip("нет индекса")
+    c = _conv("M333YK47", "S-0005")
+    c.seen_pages = [[re_, 31], [rk, 269], [rk, 276]]
+    assert check_quotes(c, only[0]["recommendation"]) == []

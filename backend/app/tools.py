@@ -89,6 +89,7 @@ class Conversation:
         self.mechanic: str | None = s.get("mechanic")             # кто ведёт диалог сейчас (журнал ремонта)
         self.level: str | None = s.get("level")                   # expert | novice — подробность ответов
         self.ticket_requested: bool = False                       # в текущем ходе механик попросил заявку (не хранится)
+        self.turn_recommendations: list[str] = []                 # рекомендации по общему условию из поиска этого хода
 
     @property
     def vehicle(self) -> dict:
@@ -253,10 +254,29 @@ def find_contradictions(pages: list[tuple[str, int]]) -> list[dict]:
                 out.append({"value": " ".join(a["value"]), "a": a["quote"], "a_cite": cite(a), "b": b["quote"], "b_cite": cite(b)})
     # условие, которое допускают обе формулировки (оно есть в каждом документе): его и рекомендовать
     cold = {f["manual"]: f for f in facts if re.search(r"на\s+холодном\s+двигател", f["quote"], re.IGNORECASE)}
+    for c in out:  # в выдаче нет страницы с этим условием — ищем её в том же руководстве (то же время, «на холодном»)
+        for side in ("a", "b"):
+            man = next(f["manual"] for f in facts if f["quote"] == c[side])
+            if man in cold:
+                continue
+            val = c["value"].split()[0]
+            for ch in get_index().chunks:
+                if ch["manual"] != man or ch.get("is_ocr"):
+                    continue
+                t = re.sub(r"\s+", " ", re.sub(r"(\w)-\s*\n\s*(\w)", r"\1\2", ch["text"]))
+                m = re.search(rf"[^.;]*на\s+холодном\s+двигател[^.;]*\b{val}\s*мин[^.;]*", t, re.IGNORECASE)
+                if m:
+                    cold[man] = {"manual": man, "pdf_page": ch["pdf_page"], "quote": m.group(0).strip()[:300], "added": True}
+                    break
     for c in out:
         ma = next(f["manual"] for f in facts if f["quote"] == c["a"])
         mb = next(f["manual"] for f in facts if f["quote"] == c["b"])
         if ma in cold and mb in cold:
+            c["extra_pages"] = [[cold[m]["manual"], cold[m]["pdf_page"]] for m in (ma, mb) if cold[m].get("added")]
+            c["condition_quotes"] = [f"«{cold[m]['quote']}» {cite(cold[m])}" for m in (ma, mb)]
+            c["recommendation"] = ("Рекомендация: регулировать на холодном двигателе — это условие допускают обе формулировки ("
+                                   + cite(cold[ma]) + ", " + cite(cold[mb]) + "); выждать 15 минут после остановки — само по себе "
+                                   "не подтверждает, что двигатель остыл.")
             c["common_condition"] = ("Обе формулировки допускают условие «на холодном двигателе» (" + cite(cold[ma]) + ", " +
                                      cite(cold[mb]) + "). Рекомендуй именно его. «Не ранее чем через 15 минут» НЕ строже и само "
                                      "по себе не подтверждает, что двигатель остыл; «менее чем через 15 минут» — двигатель ещё тёплый.")
@@ -325,8 +345,21 @@ def search_manual(conv: Conversation, queries: list | None = None, query: str | 
                                        "обе формулировки, или более строгое требование), — отдельной строкой «Рекомендация: … — "
                                        "потому что …». Иначе: «Вывести решение из руководства нельзя — нажмите «Запрос в "
                                        "техподдержку»».")}
-               if (contr := find_contradictions([(r["manual"], r["pdf_page"]) for r in results])) else {}),
+               if (contr := _remember_contradictions(conv, find_contradictions([(r["manual"], r["pdf_page"]) for r in results])))
+               else {}),
             **_resolution_hints([(r["manual"], r["pdf_page"]) for r in results])}
+
+
+def _remember_contradictions(conv: Conversation, contr: list[dict]) -> list[dict]:
+    """Рекомендация по общему условию подставляется бэкендом после ответа модели (модель её искажала)."""
+    for c in contr:  # страница с общим условием найдена бэкендом — на неё можно ссылаться
+        for key in c.get("extra_pages", []):
+            if key not in conv.seen_pages:
+                conv.seen_pages.append(key)
+    recs = [c["recommendation"] for c in contr if c.get("recommendation")]
+    if recs:
+        conv.turn_recommendations = list(dict.fromkeys(getattr(conv, "turn_recommendations", []) + recs))
+    return contr
 
 
 def _resolution_hints(pages: list[tuple[str, int]]) -> dict:
