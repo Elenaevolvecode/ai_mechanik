@@ -509,3 +509,26 @@ def test_steps_without_bullets_and_full_links():
            "1. Проверить свечи зажигания:\n- зазор между электродами «0,70–0,85 мм» " + long_cite + "\n- нагар на изоляторе\n2. Второй шаг"}}}]
     st = steps_from_ui(ui)
     assert len(st) == 2 and "- " not in st[0] and "стр. 103" in st[0] and "нагар" in st[0]
+
+
+def test_reset_demo_clears_conversations_and_cache(tmp_path):
+    import subprocess
+    import sys as _sys
+    from pathlib import Path as _P
+    c = _conv("A101AA01", "S-1002")
+    tools.db.execute("INSERT OR REPLACE INTO answer_cache(vehicle_id, session_id, cache_key, created_at, item_json, state_json) "
+                     "VALUES ('A101AA01','S-1002','k','t','{}','{}')")
+    env = {**__import__("os").environ, "DB_PATH": str(tools.settings.db_path)}
+    root = _P(__file__).resolve().parents[2]
+    out = subprocess.run([_sys.executable, str(root / "scripts" / "reset_demo.py"), "--yes"], env=env, capture_output=True, text=True)
+    assert out.returncode == 0, out.stdout + out.stderr
+    assert tools.db.query("SELECT count(*) AS n FROM conversations")[0]["n"] == 0
+    assert tools.db.query("SELECT count(*) AS n FROM answer_cache")[0]["n"] == 0
+    assert tools.Conversation.load(c.id) is None
+
+
+def test_health_shows_version_and_counts():
+    from fastapi.testclient import TestClient
+    from app.main import app
+    h = TestClient(app).get("/api/health").json()
+    assert "version" in h and "conversations" in h and "answer_cache" in h

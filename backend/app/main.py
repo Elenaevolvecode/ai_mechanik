@@ -3,6 +3,7 @@ from functools import lru_cache
 
 import pymupdf
 import json
+from pathlib import Path
 
 from fastapi import FastAPI, Header, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
@@ -39,7 +40,11 @@ class MessageRequest(BaseModel):
 @app.get("/api/health")
 def health():
     index_ok = (settings.index_dir / "chunks.jsonl").exists()
-    return {"status": "ok", "index": index_ok, "llm_configured": not yandex.missing_settings(),
+    vfile = Path(__file__).with_name("VERSION")
+    return {"status": "ok", "version": vfile.read_text().strip() if vfile.exists() else "dev",
+            "conversations": db.query("SELECT count(*) AS n FROM conversations")[0]["n"],
+            "answer_cache": db.query("SELECT count(*) AS n FROM answer_cache")[0]["n"],
+            "materials": settings.vehicles_path.exists(), "index": index_ok, "llm_configured": not yandex.missing_settings(),
             "chat_model": yandex.chat_model_uri(), "yandex_base_url": settings.yandex_base_url,
             "ml_url": settings.ml_url, "toir_url": settings.toir_url}
 

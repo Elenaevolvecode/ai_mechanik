@@ -5,7 +5,7 @@
 """
 import time
 
-from . import yandex
+from . import db, yandex
 from .agent import SYSTEM_STATIC, run_turn
 from .rag import get_index
 from .tools import TOOL_SCHEMAS, Conversation
@@ -57,5 +57,8 @@ def warmup(render_page=None) -> dict:
                                   "seconds": round(time.monotonic() - t1, 1)})
         except Exception as e:
             out["checks"].append({"vehicle_id": vid, "session_id": sid, "error": str(e)[:200]})
+        finally:  # служебный диалог прогрева в журнал ремонта и статистику не попадает (карточка остаётся в кэше)
+            db.execute("DELETE FROM conversations WHERE conversation_id = ?", (conv.id,))
+            db.execute("DELETE FROM diagnoses WHERE conversation_id = ?", (conv.id,))
     out["seconds"] = round(time.monotonic() - t0, 1)
     return out
