@@ -17,7 +17,7 @@ class ScriptedLLM:
         self.script = script
         self.calls = 0
 
-    def chat(self, messages, tools):
+    def chat(self, messages, tools, tool_choice="auto"):
         self.calls += 1
         return self.script(messages), {"tokens_in": 100, "tokens_out": 20, "model": "fake"}
 
@@ -103,7 +103,7 @@ def test_c3_failed_recording_no_ticket():
 
 def test_llm_error_does_not_crash():
     class Broken:
-        def chat(self, messages, tools):
+        def chat(self, messages, tools, tool_choice="auto"):
             raise RuntimeError("boom")
 
     agent.set_llm(Broken())
@@ -147,3 +147,40 @@ def test_warmup_fills_answer_cache(monkeypatch):
     first = w.warmup()
     second = w.warmup()
     assert not first["checks"][0].get("cached") and second["checks"][0]["cached"] is True
+
+
+def test_endless_search_gets_final_answer_not_dead_end():
+    """Модель всё время ищет: после лимита поисков бэкенд просит ответить без инструментов (tool_choice=none)."""
+    class Stubborn:
+        calls, choices = 0, []
+
+        def chat(self, messages, tools, tool_choice="auto"):
+            self.calls += 1
+            self.choices.append(tool_choice)
+            if tool_choice == "none":
+                return ({"role": "assistant", "content": "«22,6+0,8 МПа» [236-3902150-Б РЭ, стр. 37](page:yamz236_re/37)"},
+                        {"tokens_in": 10, "tokens_out": 5, "model": "fake"})
+            return _call("search_manual", {"queries": [f"форсунка давление {self.calls}", "впрыск"]}, f"c{self.calls}"), \
+                {"tokens_in": 10, "tokens_out": 5, "model": "fake"}
+    llm = Stubborn()
+    agent.set_llm(llm)
+    try:
+        conv = Conversation.create("A101AA01", "S-1002")
+        r = agent.run_turn(conv, "Какое давление начала впрыскивания?", level="novice")
+    finally:
+        agent.set_llm(None)
+    assert "none" in llm.choices and llm.calls <= 5
+    assert "Не удалось завершить" not in r["message"]["text"] and "Переформулируйте" not in r["message"]["text"]
+
+
+def test_no_answer_at_all_gives_helpful_fallback():
+    class Silent:
+        def chat(self, messages, tools, tool_choice="auto"):
+            return _call("search_manual", {"queries": ["форсунка давление начала впрыскивания"]}, "s1"), {"tokens_in": 1, "tokens_out": 1, "model": "fake"}
+    agent.set_llm(Silent())
+    try:
+        r = agent.run_turn(Conversation.create("A101AA01", "S-1002"), "Какое давление начала впрыскивания?")
+    finally:
+        agent.set_llm(None)
+    t = r["message"]["text"]
+    assert "Не удалось завершить" not in t and "Не успел собрать полный ответ" in t and "page:" in t

@@ -112,12 +112,19 @@ class YandexLLM:
         self.client = yandex.client()
         self.model = yandex.chat_model_uri()
 
-    def chat(self, messages: list[dict], tools: list[dict]) -> tuple[dict, dict]:
+    def chat(self, messages: list[dict], tools: list[dict], tool_choice: str = "auto") -> tuple[dict, dict]:
         extra = {"temperature": settings.llm_temperature} if settings.llm_temperature is not None else {}
         if settings.llm_reasoning_effort:
             extra["reasoning_effort"] = settings.llm_reasoning_effort
-        resp = self.client.chat.completions.create(model=self.model, messages=messages, tools=tools,
-                                                   tool_choice="auto", **extra)
+        try:
+            resp = self.client.chat.completions.create(model=self.model, messages=messages, tools=tools,
+                                                       tool_choice=tool_choice, **extra)
+        except Exception:
+            if tool_choice == "auto":
+                raise
+            # провайдер не принял tool_choice="none" — обычный вызов; лишние вызовы инструментов отбросит цикл агента
+            resp = self.client.chat.completions.create(model=self.model, messages=messages, tools=tools,
+                                                       tool_choice="auto", **extra)
         msg = resp.choices[0].message
         out = {"role": "assistant", "content": msg.content or ""}
         if msg.tool_calls:
@@ -221,6 +228,19 @@ def _to_cache(conv: Conversation, item: dict):
                "VALUES (?,?,?,?,?,?)", (conv.vehicle_id, conv.session_id, _cache_key(conv), db.now(), db.dumps(item), db.dumps(state)))
 
 
+FINAL_PROMPT = ("[Система: поиск закончен. Ответь механику сейчас по уже найденным фрагментам, без вызова инструментов. "
+                "Каждый шаг — цитата со ссылкой на найденную страницу; чего нет в найденном — так и скажи.]")
+
+
+def fallback_reply(conv: Conversation) -> str:
+    """Если модель так и не дала ответ — не «переформулируйте вопрос», а что найдено и куда смотреть."""
+    from .manuals import BY_DESIGNATION
+    pages = [(m, p) for m, p in conv.seen_pages if m in BY_DESIGNATION][-4:]
+    links = ", ".join(f"[{m}, стр. {p}](page:{BY_DESIGNATION[m].id}/{p})" for m, p in pages)
+    return ("Не успел собрать полный ответ. " + (f"Найденные страницы руководства по вопросу: {links}. " if links else "")
+            + "Задайте вопрос короче или продолжите по «Ходу ремонта».")
+
+
 VOICE_HINT = ("[надиктовано голосом — возможны ошибки распознавания технических терминов (например, «в поиске аня» = "
               "«впрыскивания»). Пойми смысл, исправь термины и в search_manual пиши правильные слова.] ")
 
@@ -260,16 +280,26 @@ def run_turn(conv: Conversation, user_text: str, lang: str | None = None, voice:
     nudged = False
     try:
         llm = get_llm()
+        force_answer = final_prompted = False
         for step in range(settings.max_agent_steps):
+            last = step >= settings.max_agent_steps - 1
+            if (force_answer or last) and not final_prompted:
+                conv.messages.append({"role": "user", "content": FINAL_PROMPT})   # хватит поиска — ответ по найденному
+                final_prompted = True
             messages = system_messages(conv) + conv.messages
             t0 = time.monotonic()
-            msg, usage = llm.chat(messages, TOOL_SCHEMAS)  # полный набор: YandexGPT отвергает вызовы из истории вне списка
+            # полный набор инструментов (YandexGPT отвергает вызовы из истории вне списка); на финальном шаге — без вызовов
+            msg, usage = (llm.chat(messages, TOOL_SCHEMAS, tool_choice="none") if (force_answer or last)
+                          else llm.chat(messages, TOOL_SCHEMAS))
+            if (force_answer or last) and msg.get("tool_calls"):
+                log_step(conv.id, turn_id, "fix", "ignored_tool_calls_on_final", calls=msg.get("tool_calls"))
+                msg = {"role": "assistant", "content": msg.get("content") or ""}
             dt = int((time.monotonic() - t0) * 1000)
             tokens_in += usage.get("tokens_in") or 0
             tokens_out += usage.get("tokens_out") or 0
             log_step(conv.id, turn_id, "llm", usage.get("model"), dt, usage.get("tokens_in"), usage.get("tokens_out"),
                      step=step, cached=usage.get("cached", 0), content=msg.get("content"), tool_calls=msg.get("tool_calls"))
-            if not msg.get("tool_calls"):
+            if not msg.get("tool_calls") and not (force_answer or last):
                 parsed, rest = parse_text_tool_calls(msg.get("content") or "")
                 if parsed:  # YandexGPT иногда пишет вызов инструмента текстом
                     msg = {"role": "assistant", "content": rest, "tool_calls": parsed}
@@ -277,12 +307,16 @@ def run_turn(conv: Conversation, user_text: str, lang: str | None = None, voice:
             conv.messages.append(msg)
             calls = msg.get("tool_calls") or []
             if not calls:
-                if needs_search_nudge(conv, user_text, tools_used, nudged):
+                if not (force_answer or last) and needs_search_nudge(conv, user_text, tools_used, nudged):
                     nudged = True
                     conv.messages.append({"role": "user", "content": NUDGE})
                     log_step(conv.id, turn_id, "fix", "search_nudge")
                     continue
                 reply = msg.get("content") or ""
+                if not reply.strip() and not last:
+                    force_answer = True          # пустой ответ — ещё одна попытка с явной просьбой ответить
+                    reply = None
+                    continue
                 break
             for tc in calls:
                 name = tc["function"]["name"]
@@ -294,6 +328,7 @@ def run_turn(conv: Conversation, user_text: str, lang: str | None = None, voice:
                 done_q = sum(len(t["args"].get("queries") or [t["args"].get("query")]) for t in tools_used if t["name"] == "search_manual")
                 if name == "search_manual" and done_q >= settings.max_searches_per_turn:
                     result = {"error": f"Лимит: не больше {settings.max_searches_per_turn} поисков на вопрос. Отвечай по уже найденному."}
+                    force_answer = True          # следующий вызов модели — только ответ, без инструментов
                 else:
                     result = run_tool(conv, name, args)
                 dt = int((time.monotonic() - t0) * 1000)
@@ -339,8 +374,9 @@ def run_turn(conv: Conversation, user_text: str, lang: str | None = None, voice:
             if translated != reply:
                 reply_ru = reply
                 reply, _ = drop_unseen_cites(conv, translated)    # перевод не должен добавить чужих ссылок
-        if reply is None:
-            reply = "Не удалось завершить ответ за отведённое число шагов. Переформулируйте вопрос."
+        if reply is None or not reply.strip():
+            reply = fallback_reply(conv)
+            log_step(conv.id, turn_id, "fix", "fallback_reply")
     except LLMError as e:
         reply = f"⚠️ Модель недоступна: {e}"
         log_step(conv.id, turn_id, "error", "llm", error=str(e))
