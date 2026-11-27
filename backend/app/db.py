@@ -83,6 +83,23 @@ CREATE TABLE IF NOT EXISTS support_requests (
     payload_json TEXT,
     status TEXT NOT NULL           -- new | sent_to_manufacturer | answered
 );
+CREATE TABLE IF NOT EXISTS mechanics (
+    name TEXT PRIMARY KEY,           -- имя или табельный номер (демо: без пароля)
+    created_at TEXT NOT NULL,
+    last_login_at TEXT,
+    policy_ack_at TEXT,              -- «Ознакомлен с политикой обработки персональных данных»
+    pd_consent_at TEXT,              -- «Согласен на обработку персональных данных»
+    policy_version TEXT,
+    level TEXT                       -- expert | novice
+);
+CREATE TABLE IF NOT EXISTS consents (  -- журнал согласий: каждое подтверждение при входе
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    ts TEXT NOT NULL,
+    name TEXT NOT NULL,
+    policy_version TEXT,
+    policy_ack INTEGER NOT NULL,
+    pd_consent INTEGER NOT NULL
+);
 CREATE INDEX IF NOT EXISTS ix_diag_vehicle ON diagnoses(vehicle_id);
 CREATE INDEX IF NOT EXISTS ix_tickets_vehicle ON tickets(vehicle_id);
 CREATE INDEX IF NOT EXISTS ix_log_conv ON agent_log(conversation_id);

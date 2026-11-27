@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
-import { api } from './api.js'
+import { api, getMechanic } from './api.js'
+import Login from './Login.jsx'
 import VehiclePicker from './VehiclePicker.jsx'
 import Chat from './Chat.jsx'
 import Dashboard from './Dashboard.jsx'
@@ -11,9 +12,16 @@ export default function App() {
   const [config, setConfig] = useState(null)
   const [error, setError] = useState('')
   const [conv, setConv] = useState(null) // {conversation_id, vehicle, session_id}
+  const [mechanic, setMechanic] = useState(getMechanic)
+  const saveMechanic = (m) => { setMechanic(m); try { localStorage.setItem('mechanic', JSON.stringify(m)) } catch { /* приватный режим */ } }
+  const logout = () => { try { localStorage.removeItem('mechanic') } catch { /* */ } ; sessionStorage.removeItem('conv'); setConv(null); setMechanic(null) }
   const [mode, setMode] = useState(() => (location.hash === '#chief' ? 'chief' : 'mechanic'))
   const [lang, setLang] = useState(() => { try { return localStorage.getItem('lang') || 'ru' } catch { return 'ru' } })
   const changeLang = (l) => { setLang(l); try { localStorage.setItem('lang', l) } catch { /* приватный режим */ } }
+
+  useEffect(() => {  // согласие должно быть в БД сервера (например, после переустановки стенда — войти заново)
+    if (mechanic) api.me().then(saveMechanic).catch(() => logout())
+  }, [])
 
   useEffect(() => {
     api.vehicles().then(setVehicles).catch((e) => setError(e.message))
@@ -62,7 +70,14 @@ export default function App() {
           {mode === 'mechanic' && conv && <button className="link-btn" onClick={reset}>Другая машина</button>}
         </div>
       </header>
+      {mechanic && (
+        <div className="userbar">
+          <span>👤 {mechanic.name}</span>
+          <button className="link-btn" onClick={logout}>Выйти</button>
+        </div>
+      )}
       {error && <div className="alert">{error}</div>}
+      {!mechanic ? <Login onLogin={saveMechanic} /> : <>
       <nav className="modes">
         <button className={mode === 'mechanic' ? 'active' : ''} onClick={() => switchMode('mechanic')}>🔧 Механик</button>
         <button className={mode === 'chief' ? 'active' : ''} onClick={() => switchMode('chief')}>👷 Главный механик</button>
@@ -74,6 +89,7 @@ export default function App() {
       ) : (
         <VehiclePicker vehicles={vehicles} onStart={start} />
       )}
+      </>}
     </div>
   )
 }

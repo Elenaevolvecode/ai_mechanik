@@ -17,6 +17,7 @@ async function request(method, url, body) {
 
 export const api = {
   vehicles: () => request('GET', '/api/vehicles'),
+  me: () => request('GET', '/api/mechanics/me'),
   config: () => request('GET', '/api/config'),
   start: (vehicle_id, session_id) => request('POST', '/api/conversations', { vehicle_id, session_id }),
   conversation: (id) => request('GET', `/api/conversations/${id}`),

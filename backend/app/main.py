@@ -146,6 +146,50 @@ def ack_low_confidence(conversation_id: str):
     return run_turn(conv, "Я понимаю, что уверенность модели низкая, и всё равно прошу создать заявку на дефектовку.")
 
 
+POLICY_VERSION = "demo-2026-11-28"
+
+
+class LoginRequest(BaseModel):
+    name: str = Field(min_length=1, max_length=80)
+    policy_ack: bool = False      # «Ознакомлен с политикой»
+    pd_consent: bool = False      # «Согласен на обработку персональных данных»
+
+
+def _mechanic_row(name: str) -> dict | None:
+    rows = db.query("SELECT name, created_at, last_login_at, policy_ack_at, pd_consent_at, policy_version, level "
+                    "FROM mechanics WHERE name = ?", (name,))
+    return rows[0] if rows else None
+
+
+@app.post("/api/login")
+def login(req: LoginRequest):
+    """Вход механика без пароля (демо: любое имя). Без обоих согласий войти нельзя; время согласия хранится в БД."""
+    name = req.name.strip()
+    if not name:
+        raise HTTPException(400, "Введите имя или табельный номер")
+    if not (req.policy_ack and req.pd_consent):
+        raise HTTPException(400, "Нужно отметить обе галочки: ознакомление с политикой и согласие на обработку персональных данных")
+    now = db.now()
+    db.execute("INSERT INTO consents(ts, name, policy_version, policy_ack, pd_consent) VALUES (?,?,?,1,1)",
+               (now, name, POLICY_VERSION))
+    if _mechanic_row(name):
+        db.execute("UPDATE mechanics SET last_login_at = ?, policy_ack_at = ?, pd_consent_at = ?, policy_version = ? "
+                   "WHERE name = ?", (now, now, now, POLICY_VERSION, name))
+    else:
+        db.execute("INSERT INTO mechanics(name, created_at, last_login_at, policy_ack_at, pd_consent_at, policy_version) "
+                   "VALUES (?,?,?,?,?,?)", (name, now, now, now, now, POLICY_VERSION))
+    return _mechanic_row(name)
+
+
+@app.get("/api/mechanics/me")
+def me(x_mechanic: str | None = Header(default=None)):
+    name = _mechanic_name(x_mechanic)
+    row = _mechanic_row(name) if name else None
+    if not row or not row["pd_consent_at"]:
+        raise HTTPException(401, "Нужен вход")
+    return row
+
+
 class SupportRequest(BaseModel):
     message_index: int | None = None
 

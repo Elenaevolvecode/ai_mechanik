@@ -335,3 +335,17 @@ def test_support_request_needs_contradiction():
     c.ui.append({"role": "assistant", "text": "Норма 22,6 МПа"})
     with pytest.raises(tools.ToolError):
         tools.create_support_request(c)
+
+
+def test_login_requires_both_consents():
+    from fastapi.testclient import TestClient
+    from app.main import app
+    cl = TestClient(app)
+    assert cl.post("/api/login", json={"name": "Петров", "policy_ack": True}).status_code == 400
+    assert cl.post("/api/login", json={"name": "Петров", "pd_consent": True}).status_code == 400
+    r = cl.post("/api/login", json={"name": "Петров", "policy_ack": True, "pd_consent": True})
+    assert r.status_code == 200 and r.json()["pd_consent_at"] and r.json()["policy_ack_at"]
+    from urllib.parse import quote
+    assert cl.get("/api/mechanics/me", headers={"X-Mechanic": quote("Петров")}).json()["name"] == "Петров"
+    assert cl.get("/api/mechanics/me", headers={"X-Mechanic": quote("Неизвестный")}).status_code == 401
+    assert tools.db.query("SELECT count(*) AS n FROM consents WHERE name = 'Петров'")[0]["n"] == 1
