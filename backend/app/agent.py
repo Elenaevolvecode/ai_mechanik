@@ -326,6 +326,7 @@ def run_turn(conv: Conversation, user_text: str, lang: str | None = None, voice:
             if unverified:
                 log_step(conv.id, turn_id, "quote_check", unverified=unverified)
                 reply = drop_unverified_quotes(reply, unverified)
+            reply = drop_empty_sections(reply)
             translated = _ensure_language(conv, turn_id, user_text, reply)
             if translated != reply:
                 reply_ru = reply
@@ -661,6 +662,20 @@ def keep_sourced_parts(reply: str) -> str:
 
 UI_PHRASES = {"Всё равно создать заявку", "Подтвердить и отправить", "Получить результат диагностики", "Запрос в техподдержку",
               "Прогрев перед демо"}
+
+
+def drop_empty_sections(reply: str) -> str:
+    """Заголовок **Раздел** без содержимого (например, после удаления неподтверждённой цитаты) убирается."""
+    lines = reply.split("\n")
+    out = []
+    for i, ln in enumerate(lines):
+        m = re.match(r"^\s*(?:#+\s*)?\*\*[^*\n]{2,40}\*\*\s*:?\s*$", ln)
+        if m:
+            nxt = next((x for x in lines[i + 1:] if x.strip()), None)
+            if nxt is None or re.match(r"^\s*(?:#+\s*)?\*\*[^*\n]{2,40}\*\*", nxt) or nxt.startswith("⚠️"):
+                continue
+        out.append(ln)
+    return re.sub(r"\n{3,}", "\n\n", "\n".join(out)).strip()
 
 
 def drop_unverified_quotes(reply: str, unverified: list[str]) -> str:

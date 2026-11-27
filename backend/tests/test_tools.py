@@ -615,3 +615,10 @@ def test_step_result_endpoint_runs_agent_turn(monkeypatch):
                                   headers={"X-Mechanic": quote("Иванов")})
     assert r.status_code == 200 and r.json()["steps"][0]["result"] == "fail"
     assert "не в норме" in seen["text"] and "заявк" not in seen["text"].lower() and seen["mechanic"] == "Иванов"
+
+
+def test_drop_empty_sections():
+    from app.agent import drop_empty_sections
+    r = "**Что это значит**\nУгол сбит.\n\n**Работа**\n\n**Заявка**\nОформить заявку?\n\n⚠️ Часть ответа убрана."
+    out = drop_empty_sections(r)
+    assert "**Работа**" not in out and "**Что это значит**" in out and "**Заявка**\nОформить заявку?" in out
