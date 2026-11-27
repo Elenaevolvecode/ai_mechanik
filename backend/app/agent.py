@@ -222,7 +222,7 @@ VOICE_HINT = ("[надиктовано голосом — возможны ош�
 
 
 def run_turn(conv: Conversation, user_text: str, lang: str | None = None, voice: bool = False,
-             mechanic: str | None = None, level: str | None = None) -> dict:
+             mechanic: str | None = None, level: str | None = None, agent_note: str | None = None) -> dict:
     """Один ход диалога: сообщение механика → (вызовы инструментов) → ответ."""
     turn_id = "T-" + uuid.uuid4().hex[:8]
     if mechanic:
@@ -237,7 +237,10 @@ def run_turn(conv: Conversation, user_text: str, lang: str | None = None, voice:
         cached = _from_cache(conv, turn_id, user_text)
         if cached:
             return cached
-    conv.messages.append({"role": "user", "content": (VOICE_HINT + user_text) if voice else user_text})
+    content = (VOICE_HINT + user_text) if voice else user_text
+    if agent_note:  # служебное указание бэкенда (результат осмотра по шагу) — модели видно, механику нет
+        content += "\n" + agent_note
+    conv.messages.append({"role": "user", "content": content})
     conv.ui.append({"role": "user", "text": user_text, "mechanic": conv.mechanic, "ts": db.now()})
     log_step(conv.id, turn_id, "user", text=user_text, vehicle_id=conv.vehicle_id, session_id=conv.session_id,
              mechanic=conv.mechanic, level=conv.level)
@@ -358,11 +361,13 @@ def run_turn(conv: Conversation, user_text: str, lang: str | None = None, voice:
     if drafts:
         item["drafts"] = drafts
     if conv.diagnosis and conv.diagnosis.get("security_warning") and diagnosis_changed:
-        item["security_warning"] = conv.diagnosis["security_warning"]
-        if conv.diagnosis["security_warning"] not in (reply_ru or reply):
-            item["text"] = f"⚠️ {conv.diagnosis['security_warning']}.\n\n" + item["text"]
-            if reply_ru:
-                item["text_ru"] = f"⚠️ {conv.diagnosis['security_warning']}.\n\n" + reply_ru
+        item["security_warning"] = conv.diagnosis["security_warning"]   # показывается плашкой в карточке — в тексте не дублируем
+        drop = lambda t: "\n".join(ln for ln in t.split("\n") if "посторонн" not in ln.lower()).strip()  # noqa: E731
+        item["text"] = drop(item["text"])
+        if reply_ru:
+            item["text_ru"] = reply_ru = drop(reply_ru)
+        else:
+            reply = item["text"]
     if diagnosis_changed:
         item["diagnosis"] = {"result": conv.diagnosis, "assessment": conv.assessment}
         item["card"] = build_card(reply_ru or reply, conv.diagnosis, conv.assessment)  # карточка из русского оригинала
@@ -517,12 +522,22 @@ def drop_unsupported_norms(conv: Conversation, reply: str) -> tuple[str, list[st
 _PAGE_LINK = re.compile(r"\(page:[\w-]+/\d+\)")
 
 
+_ANY_QUOTE = re.compile(r"[«„“\"]([^«»„“”\"\n]{1,200})[»“”\"](?!\s*\[[^\]]*\]\(page:)")
+
+
 def fix_hypothesis_quotes(reply: str) -> str:
-    """В строке «Гипотеза: …» без ссылки на страницу кавычки «…» убираются: иначе гипотеза выглядит цитатой руководства."""
-    out = []
+    """В гипотезе (от «Гипотеза:» до конца абзаца) кавычки без ссылки на страницу сразу после них убираются: иначе
+    гипотеза выглядит цитатой руководства. Цитата со ссылкой на страницу остаётся."""
+    out, in_hyp = [], False
     for line in reply.split("\n"):
-        if re.search(r"гипотеза\s*:", line, re.I) and not _PAGE_LINK.search(line):
-            line = re.sub(r"[«»]", "", line)
+        if re.search(r"гипотеза\s*:", line, re.I):
+            in_hyp = True
+        elif not line.strip() or _SECTION_HEAD.match(line) or re.match(r"^\s*(?:\*\*)?(вывод|рекомендация)\s*:", line, re.I):
+            in_hyp = False
+        if in_hyp:
+            pos = re.search(r"гипотеза\s*:", line, re.I)
+            start = pos.start() if pos else 0
+            line = line[:start] + _ANY_QUOTE.sub(r"\1", line[start:])
         out.append(line)
     return "\n".join(out)
 
@@ -537,23 +552,41 @@ _BAN_RECOMMEND = {
 }
 
 
+_TRIP = re.compile(r"рейс|выпуск|выпуска|эксплуат|езд|ехать|ездит|движени|своим\s+ходом|перегон|перегнать", re.IGNORECASE)
+_DRIVE_BAN = re.compile(
+    r"запре(?:щ|т)\w*|нельзя|не\s+допуска\w*|недопустим\w*|не\s+выпуска\w*|не\s+выпускать|не\s+эксплуатир\w*|"
+    r"не\s+ездит\w*|не\s+езди\w*|не\s+ехать|прекрат\w*\s+эксплуатац\w*|останов\w*\s+эксплуатац\w*|"
+    r"только\s+после|не\s+следует\s+(?:ездить|эксплуатировать|выпускать|выезжать)", re.IGNORECASE)
+_HEADER = re.compile(r"^(\s*(?:[-*•]\s+|\d+[.)]\s*)?(?:\*\*[^*\n]{1,40}\*\*\s*:?\s*)?)")
+
+
 def fix_unquoted_bans(conv: Conversation, reply: str) -> str:
-    """Запрет — только с дословной цитатой руководства и ссылкой на страницу. Строка с «запрещ…/запрет…» без ссылки
-    заменяется рекомендацией по приоритету (выпуск в рейс) или переписывается как рекомендация."""
+    """Запрет эксплуатации или езды — только с дословной цитатой руководства и ссылкой на страницу. Любая формулировка
+    («ездить нельзя», «не выпускать», «запрещено», «нельзя эксплуатировать», «только после дефектовки» …) без ссылки
+    заменяется рекомендацией по приоритету; прочие «запрещ…» без ссылки переписываются как рекомендация."""
     urgency = (conv.assessment or {}).get("urgency") or "medium"
+    rec = _BAN_RECOMMEND.get(urgency, _BAN_RECOMMEND["medium"])
     out = []
     for line in reply.split("\n"):
-        trip = re.search(r"рейс|выпуск|эксплуатац|ехать|движени", line, re.IGNORECASE)
-        soft_ban = trip and _SOFT_BAN.search(line) and not re.search(r"^\s*(?:[-*•]\s*)?\**рекомендац", line, re.IGNORECASE)
-        if (_BAN.search(line) or soft_ban) and not _PAGE_LINK.search(line) and not _NO_BAN.search(line):
-            if trip:
-                prefix = re.match(r"^\s*(?:[-*•]|\d+[.)])?\s*", line).group(0)
-                line = prefix + _BAN_RECOMMEND.get(urgency, _BAN_RECOMMEND["medium"])
+        if _PAGE_LINK.search(line) or not (_BAN.search(line) or _DRIVE_BAN.search(line)):
+            out.append(line)
+            continue
+        head = _HEADER.match(line).group(1)
+        body = line[len(head):]
+        new, replaced = [], False
+        for sent in re.split(r"(?<=[.!?])\s+", body):
+            if _NO_BAN.search(sent) or sent.strip() in _BAN_RECOMMEND.values():
+                new.append(sent)
+            elif _TRIP.search(sent) and _DRIVE_BAN.search(sent):
+                if not replaced:
+                    new.append(rec)
+                    replaced = True
+            elif _BAN.search(sent):
+                sent = _BAN.sub("не рекомендуется", sent)
+                new.append(sent if re.search(r"рекомендац", sent, re.I) else "Рекомендация: " + sent[:1].lower() + sent[1:])
             else:
-                line = _BAN.sub("не рекомендуется", line)
-                if not re.search(r"рекомендац", line, re.IGNORECASE):
-                    line = re.sub(r"^(\s*(?:[-*•]|\d+[.)])?\s*)", r"\1Рекомендация: ", line, count=1)
-        out.append(line)
+                new.append(sent)
+        out.append(head + " ".join(x for x in new if x))
     return "\n".join(out)
 
 

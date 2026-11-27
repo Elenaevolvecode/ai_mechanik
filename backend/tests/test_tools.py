@@ -540,8 +540,78 @@ def test_soft_ban_and_contradiction_relevance():
     c.assessment = {"urgency": "medium"}
     out = fix_unquoted_bans(c, "**Ограничения**\nВыпуск в рейс возможен только после дефектовки и устранения причины.")
     assert "только после" not in out and "под наблюдением" in out
-    assert "Рекомендация: не выпускать" in fix_unquoted_bans(c, "Рекомендация: не выпускать в рейс до дефектовки.")  # своё не трогаем
+    # и своя «рекомендация» с запретом приводится к приоритету: средний — эксплуатация под наблюдением
+    assert "под наблюдением" in fix_unquoted_bans(c, "Рекомендация: не выпускать в рейс до дефектовки.")
     contr = {"a": "Тепловые зазоры регулировать на холодном двигателе или менее чем через 15 минут после его остановки",
              "b": "Проверку регулировки зазоров в клапанном механизме производить на холодном двигателе или не ранее, чем через 15 минут"}
     assert tools.contradiction_relevant(contr, ["Когда регулировать тепловые зазоры клапанов?"])
     assert not tools.contradiction_relevant(contr, ["угол опережения впрыска топлива", "давление начала впрыскивания форсунки"])
+
+
+def test_any_drive_ban_becomes_recommendation():
+    from app.agent import fix_unquoted_bans
+    c = _conv("A101AA01", "S-1002")
+    c.assessment = {"urgency": "high"}
+    rec = "Рекомендация: не выпускать в рейс до дефектовки (высокий приоритет)."
+    for text in ("**Ограничения:** Ездить нельзя — риск заклинивания.", "Нельзя эксплуатировать до ремонта.",
+                 "Не выпускать машину на линию.", "Эксплуатация запрещена.", "Езда своим ходом не допускается."):
+        out = fix_unquoted_bans(c, text)
+        assert rec in out and "нельзя" not in out.lower() and "запрещ" not in out.lower(), (text, out)
+    assert fix_unquoted_bans(c, "**Ограничения:** Ездить нельзя — риск заклинивания.").startswith("**Ограничения:** Рекомендация:")
+    q = "«Запрещается эксплуатация двигателя при давлении масла ниже 100 кПа» [РЭ, стр. 19](page:yamz236_re/19)"
+    assert fix_unquoted_bans(c, q) == q
+    assert fix_unquoted_bans(c, "Прямого запрета в руководстве нет.") == "Прямого запрета в руководстве нет."
+
+
+def test_hypothesis_quotes_anywhere():
+    from app.agent import fix_hypothesis_quotes
+    r = ("**Чем грозит:** Гипотеза: износ плунжерных пар ведёт к «разносу» двигателя и „перерасходу“ топлива.\n"
+         "продолжение гипотезы: «стук» усилится\n\n**Что сделать:** «22,6 МПа» [РЭ, стр. 37](page:yamz236_re/37)")
+    out = fix_hypothesis_quotes(r)
+    assert "«разносу»" not in out and "разносу" in out and "„" not in out and "«стук»" not in out
+    assert "«22,6 МПа» [РЭ, стр. 37]" in out
+
+
+def test_step_results_flow():
+    """«Не в норме» → указание предложить заявку со ссылкой на страницу шага; «в норме» → следующая причина, без «исправен»;
+    все в норме → дефектовка; результаты в журнале и в промпте."""
+    from app import journal
+    from app.agent import system_messages
+    c = _conv("A101AA01", "S-1002")
+    c.ui += [{"role": "assistant", "diagnosis": {"result": {}}, "card": {"sections": {"todo":
+              "1. Сверить метки угла опережения впрыска:\n- «15» [236.01.01 РК, стр. 13](page:yamz236_rk/13)\n"
+              "- проверить затяжку муфты\n2. Проверить давление начала впрыскивания «22,6+0,8 МПа» [236-3902150-Б РЭ, стр. 37](page:yamz236_re/37)"}}}]
+    c.save()
+    st = journal.conversation_steps(c)
+    assert st[0]["title"] == "Сверить метки угла опережения впрыска:" and len(st[0]["items"]) == 2 and ":;" not in st[0]["text"]
+    assert st[0]["cites"][0]["pdf_page"] == 13
+    journal.set_step(c, 0, mechanic="Иванов", result="fail", comment="метки не совпадают")
+    shown, note = journal.result_turn_text(c, 0)
+    assert "не в норме — метки не совпадают" in shown and "page:yamz236_rk/13" in note and "create_ticket не вызывай" in note
+    assert "метки не совпадают" in system_messages(c)[0]["content"]
+    journal.set_step(c, 0, mechanic="Иванов", result="ok", comment="метки совпали")
+    shown, note = journal.result_turn_text(c, 0)
+    assert "не говори, что двигатель или узел исправен" in note and "Проверить давление" in note
+    journal.set_step(c, 1, mechanic="Петров", result="ok")
+    assert "дефектовку" in journal.result_turn_text(c, 1)[1]
+    j = journal.vehicle_journal("A101AA01")
+    acts = [a for e in j["sessions"] for a in e["activity"] if a["kind"] in ("step_ok", "step_fail")]
+    assert any(a["who"] == "Петров" and a["kind"] == "step_ok" for a in acts) and any("метки совпали" in a["text"] for a in acts)
+
+
+def test_step_result_endpoint_runs_agent_turn(monkeypatch):
+    from fastapi.testclient import TestClient
+    from urllib.parse import quote
+    from app import main
+    c = _conv("A101AA01", "S-1002")
+    c.ui += [{"role": "assistant", "diagnosis": {"result": {}}, "card": {"sections": {"todo": "1. Сверить метки «15» [236.01.01 РК, стр. 13](page:yamz236_rk/13)"}}}]
+    c.save()
+    seen = {}
+    def fake_turn(conv, text, lang=None, voice=False, mechanic=None, level=None, agent_note=None):
+        seen.update(text=text, note=agent_note, mechanic=mechanic)
+        return {"turn_id": "T", "message": {"role": "assistant", "text": "ok", "tools": []}, "tokens_in": 0, "tokens_out": 0}
+    monkeypatch.setattr(main, "run_turn", fake_turn)
+    r = TestClient(main.app).post(f"/api/conversations/{c.id}/steps/0/result", json={"result": "fail", "comment": "метки не совпадают"},
+                                  headers={"X-Mechanic": quote("Иванов")})
+    assert r.status_code == 200 and r.json()["steps"][0]["result"] == "fail"
+    assert "не в норме" in seen["text"] and "заявк" not in seen["text"].lower() and seen["mechanic"] == "Иванов"

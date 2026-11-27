@@ -109,6 +109,8 @@ CREATE TABLE IF NOT EXISTS repair_steps (   -- журнал ремонта: ша
     done INTEGER NOT NULL,
     done_by TEXT,
     done_at TEXT,
+    result TEXT,                     -- ok («в норме») | fail («не в норме») | NULL
+    comment TEXT,                    -- необязательный комментарий механика (можно голосом)
     PRIMARY KEY (conversation_id, idx)
 );
 CREATE INDEX IF NOT EXISTS ix_diag_vehicle ON diagnoses(vehicle_id);
@@ -128,7 +130,8 @@ def conn() -> sqlite3.Connection:
         _conn = sqlite3.connect(settings.db_path, check_same_thread=False)
         _conn.row_factory = sqlite3.Row
         _conn.executescript(SCHEMA)
-        for sql in ("ALTER TABLE tickets ADD COLUMN mechanic TEXT",):  # миграция старых БД стенда
+        for sql in ("ALTER TABLE tickets ADD COLUMN mechanic TEXT", "ALTER TABLE repair_steps ADD COLUMN result TEXT",
+                    "ALTER TABLE repair_steps ADD COLUMN comment TEXT"):  # миграция старых БД стенда
             try:
                 _conn.execute(sql)
             except sqlite3.OperationalError:

@@ -248,3 +248,24 @@ button { font: inherit; cursor: pointer; }
 .step-text { display: block; }
 .step-text.clamp { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
 .step-more { display: block; margin-top: 2px; padding: 4px 0; border: none; background: none; color: var(--accent); font-size: 14px; }
+
+.step { display: block; padding: 10px 0; border-top: 1px solid var(--border); }
+.step.ok { border-left: 4px solid var(--ok-b); padding-left: 8px; }
+.step.fail { border-left: 4px solid var(--bad-b); padding-left: 8px; }
+.step-title { font-weight: 700; }
+.step-items { margin: 4px 0 0; padding-left: 20px; }
+.step-items li { margin: 2px 0; }
+.step-body.clamp { max-height: 6.2em; overflow: hidden; }
+.step-result { margin-top: 6px; }
+.step-more.inline { display: inline; margin-left: 8px; }
+.step-check { margin-top: 8px; width: 100%; min-height: 44px; border-radius: 10px; border: 1px dashed var(--accent);
+  background: var(--card); color: var(--accent); font-weight: 700; }
+.step-form { margin-top: 8px; display: flex; flex-direction: column; gap: 8px; }
+.step-comment { display: flex; gap: 8px; }
+.step-comment input { flex: 1; min-width: 0; padding: 12px; font-size: 16px; border-radius: 10px; border: 1px solid var(--border);
+  background: var(--card); color: inherit; }
+.step-comment .mic { width: 48px; border-radius: 10px; border: 1px solid var(--accent); background: var(--card); font-size: 20px; }
+.step-buttons { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.res-ok, .res-fail { min-height: 52px; border-radius: 12px; font-size: 17px; font-weight: 800; color: inherit; }
+.res-ok { background: var(--ok); border: 2px solid var(--ok-b); }
+.res-fail { background: var(--bad); border: 2px solid var(--bad-b); }

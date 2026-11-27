@@ -154,7 +154,14 @@ export default function Chat({ conv, config, lang }) {
                     <button onClick={() => setShowRu({ ...showRu, [i]: !showRu[i] })}>{showRu[i] ? '🌐 Перевод' : '🇷🇺 Оригинал по-русски'}</button>
                   )}
                 </div>
-                {m.diagnosis && i === lastDiagIdx && <StepsPanel convId={conv.conversation_id} refreshKey={i} />}
+                {m.diagnosis && i === lastDiagIdx && (
+                  <StepsPanel convId={conv.conversation_id} refreshKey={i} lang={lang} busy={busy}
+                    onTurnStart={(t) => { setMessages((ms) => [...ms, { role: 'user', text: t }]); setBusy(true) }}
+                    onTurn={(r) => {
+                      setBusy(false)
+                      setMessages((ms) => [...ms, r.error ? { role: 'assistant', text: `⚠️ ${r.error}` } : r.message])
+                    }} />
+                )}
                 {m.contradiction && (
                   m.support_request
                     ? <div className="support-done">📨 Запрос в техподдержку <b>{m.support_request.number}</b> создан</div>

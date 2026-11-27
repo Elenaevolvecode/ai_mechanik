@@ -31,6 +31,7 @@ export const api = {
   journal: (vehicleId) => request('GET', `/api/vehicles/${vehicleId}/journal`),
   steps: (id) => request('GET', `/api/conversations/${id}/steps`),
   markStep: (id, idx, done) => request('POST', `/api/conversations/${id}/steps/${idx}`, { done }),
+  stepResult: (id, idx, result, comment, lang) => request('POST', `/api/conversations/${id}/steps/${idx}/result`, { result, comment: comment || null, lang }),
 }
 
 export const pageUrl = (manualId, page) => `/api/manuals/${manualId}/pages/${page}.png`

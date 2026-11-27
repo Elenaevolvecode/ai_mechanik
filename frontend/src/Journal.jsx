@@ -1,11 +1,12 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
+import { canListen, listen } from './voice.js'
 import { api } from './api.js'
 
 const fmt = (iso) => (iso ? new Date(iso).toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : '')
 const DECISION = { repair: '🔴 ремонт', recheck: '🟡 передиагностика', mismatch: '🟡 вероятная ошибка данных', normal: '🟢 норма', failed: '⚪ сбой записи' }
 
 // Журнал ремонта по машине: одна запись на проверку; внутри — все механики, кто что делал; продолжить с того же места
-const ACT = { question: '💬 спросил', step: '✅ отметил шаг', step_undo: '↩️ снял отметку', ticket: '📝', support: '📨' }
+const ACT = { question: '💬 спросил', step_ok: '✅ в норме:', step_fail: '❌ не в норме:', step_undo: '↩️ снял отметку', ticket: '📝', support: '📨' }
 export default function Journal({ vehicleId, onResume }) {
   const [j, setJ] = useState(null)
   useEffect(() => { api.journal(vehicleId).then(setJ).catch(() => setJ({ sessions: [] })) }, [vehicleId])
@@ -15,7 +16,8 @@ export default function Journal({ vehicleId, onResume }) {
     <section className="journal card-box">
       <h3>📒 Журнал ремонта</h3>
       {j.sessions.map((e) => {
-        const done = e.steps.filter((s) => s.done).length
+        const done = e.steps.filter((s) => s.result).length
+        const bad = e.steps.filter((s) => s.result === 'fail').length
         return (
           <div key={e.session_id} className="journal-conv">
             <div><b>Проверка {e.session_id}</b> · {DECISION[e.decision] || 'без диагностики'} · {fmt(e.updated_at)}</div>
@@ -26,7 +28,7 @@ export default function Journal({ vehicleId, onResume }) {
                   <span className="muted"> · {fmt(m.first)}{m.last !== m.first ? `–${fmt(m.last)}` : ''}</span></div>
               ))}
             </div>
-            {e.steps.length > 0 && <div className="small">Шаги ремонта: выполнено {done} из {e.steps.length}</div>}
+            {e.steps.length > 0 && <div className="small">Осмотр: проверено {done} из {e.steps.length}{bad ? `, не в норме ${bad}` : ''}</div>}
             <details className="journal-events">
               <summary>Кто что делал ({e.activity.length})</summary>
               <ul>{e.activity.map((x, i) => (
@@ -41,31 +43,83 @@ export default function Journal({ vehicleId, onResume }) {
   )
 }
 
-export function StepsPanel({ convId, refreshKey }) {
+const RES = { ok: { icon: '✅', title: 'В норме' }, fail: { icon: '❌', title: 'Не в норме' } }
+
+// Ход ремонта: каждый шаг — заголовок и подпункты; результат осмотра «В норме» / «Не в норме» + комментарий (можно голосом).
+// Результат сохраняется в журнал и сразу уходит агенту: «не в норме» → предложит заявку по этому шагу, «в норме» → следующая причина.
+export function StepsPanel({ convId, refreshKey, lang, busy, onTurnStart, onTurn }) {
   const [steps, setSteps] = useState([])
   const [open, setOpen] = useState({})
+  const [edit, setEdit] = useState(null)       // idx шага, для которого выбираем результат
+  const [comment, setComment] = useState('')
+  const [listening, setListening] = useState(false)
+  const stopRef = useRef(null)
   useEffect(() => { api.steps(convId).then(setSteps).catch(() => setSteps([])) }, [convId, refreshKey])
   if (!steps.length) return null
-  const toggle = async (s) => {
-    try { setSteps(await api.markStep(convId, s.idx, !s.done)) } catch (e) { alert(e.message) }
+
+  const send = async (s, result) => {
+    stopRef.current?.()
+    const text = comment.trim()
+    setEdit(null); setComment('')
+    onTurnStart?.(`📋 Шаг ${s.idx + 1} «${s.title.replace(/[\s:]+$/, '').slice(0, 80)}»: ${result === 'ok' ? 'в норме' : 'не в норме'}${text ? ' — ' + text : ''}`)
+    try {
+      const r = await api.stepResult(convId, s.idx, result, text, lang)
+      setSteps(r.steps)
+      onTurn?.(r)
+    } catch (e) { onTurn?.({ error: e.message }) }
   }
-  const done = steps.filter((s) => s.done).length
+  const mic = () => {
+    if (!canListen) { alert('Голосовой ввод не поддерживается этим браузером'); return }
+    if (listening) { stopRef.current?.(); return }
+    setListening(true)
+    stopRef.current = listen(lang, {
+      onInterim: (t) => setComment(t), onFinal: (t) => setComment(t),
+      onEnd: () => setListening(false), onError: () => setListening(false),
+    })
+  }
+  const checked = steps.filter((s) => s.result).length
+  const fails = steps.filter((s) => s.result === 'fail').length
   return (
     <section className="steps card-box">
-      <h4>📒 Ход ремонта: выполнено {done} из {steps.length}</h4>
-      {steps.map((s) => (
-        <label key={s.idx} className={'step' + (s.done ? ' done' : '')}>
-          <input type="checkbox" checked={s.done} onChange={() => toggle(s)} />
-          <span>
-            <span className={'step-text' + (s.text.length > 140 && !open[s.idx] ? ' clamp' : '')}>{s.text}</span>
-            {s.text.length > 140 && (
-              <button type="button" className="step-more" onClick={(e) => { e.preventDefault(); setOpen({ ...open, [s.idx]: !open[s.idx] }) }}>
+      <h4>📒 Ход ремонта: проверено {checked} из {steps.length}{fails ? ` · не в норме: ${fails}` : ''}</h4>
+      {steps.map((s) => {
+        const long = (s.title + s.items.join(' ')).length > 160
+        return (
+          <div key={s.idx} className={'step' + (s.result ? ' ' + s.result : '')}>
+            <div className={long && !open[s.idx] ? 'step-body clamp' : 'step-body'}>
+              <div className="step-title">{s.idx + 1}. {s.title}</div>
+              {s.items.length > 0 && <ul className="step-items">{s.items.map((it, j) => <li key={j}>{it}</li>)}</ul>}
+            </div>
+            {long && (
+              <button type="button" className="step-more" onClick={() => setOpen({ ...open, [s.idx]: !open[s.idx] })}>
                 {open[s.idx] ? 'Свернуть' : 'Показать полностью'}</button>
             )}
-            {s.done && <span className="muted small"> — {s.done_by || 'механик'}, {fmt(s.done_at)}</span>}
-          </span>
-        </label>
-      ))}
+            {s.result && edit !== s.idx && (
+              <div className="step-result">
+                {RES[s.result].icon} <b>{RES[s.result].title}</b>{s.comment ? ` — ${s.comment}` : ''}
+                <span className="muted small"> · {s.done_by || 'механик'}, {fmt(s.done_at)}</span>
+                <button type="button" className="step-more inline" disabled={busy} onClick={() => { setEdit(s.idx); setComment(s.comment || '') }}>Изменить</button>
+              </div>
+            )}
+            {!s.result && edit !== s.idx && (
+              <button type="button" className="step-check" disabled={busy} onClick={() => { setEdit(s.idx); setComment('') }}>Отметить результат осмотра</button>
+            )}
+            {edit === s.idx && (
+              <div className="step-form">
+                <div className="step-comment">
+                  <input value={comment} onChange={(e) => setComment(e.target.value)} placeholder="Комментарий (необязательно): что увидели" />
+                  <button type="button" className={'mic' + (listening ? ' on' : '')} onClick={mic} aria-label="Комментарий голосом">{listening ? '⏺' : '🎤'}</button>
+                </div>
+                <div className="step-buttons">
+                  <button type="button" className="res-ok" disabled={busy} onClick={() => send(s, 'ok')}>✅ В норме</button>
+                  <button type="button" className="res-fail" disabled={busy} onClick={() => send(s, 'fail')}>❌ Не в норме</button>
+                </div>
+                <button type="button" className="step-more" onClick={() => { stopRef.current?.(); setEdit(null) }}>Отмена</button>
+              </div>
+            )}
+          </div>
+        )
+      })}
     </section>
   )
 }

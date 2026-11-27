@@ -18,7 +18,7 @@ from .config import settings
 from .policy import URGENCY_MEANING
 from .fleet_status import fleet_summary
 from .history import vehicle_history
-from .journal import conversation_steps, set_step, vehicle_journal
+from .journal import conversation_steps, result_turn_text, set_step, vehicle_journal
 from .manuals import BY_ID, MANUALS, manual_path, manuals_for_engine
 from .tools import Conversation, ToolError, cancel_draft, create_support_request, submit_draft
 
@@ -229,11 +229,33 @@ class StepRequest(BaseModel):
     done: bool = True
 
 
+class StepResultRequest(BaseModel):
+    result: str | None = Field(default=None, pattern="^(ok|fail)$")   # «В норме» / «Не в норме»; None — снять
+    comment: str | None = Field(default=None, max_length=500)          # необязательно, можно голосом
+    lang: str | None = Field(default=None, max_length=5)
+
+
+@app.post("/api/conversations/{conversation_id}/steps/{idx}/result")
+def step_result(conversation_id: str, idx: int, req: StepResultRequest, x_mechanic: str | None = Header(default=None)):
+    """Результат осмотра по шагу «Хода ремонта»: сохраняется в журнал и сразу передаётся агенту (ход диалога)."""
+    conv = _conv(conversation_id)
+    name = _mechanic_name(x_mechanic)
+    try:
+        set_step(conv, idx, mechanic=name, result=req.result, comment=req.comment)
+    except KeyError as e:
+        raise HTTPException(404, str(e))
+    log_step(conv.id, None, "repair_step", str(idx), result=req.result, comment=req.comment, mechanic=name)
+    shown, note = result_turn_text(conv, idx)
+    row = _mechanic_row(name) if name else None
+    turn = run_turn(conv, shown, req.lang, mechanic=name, level=(row or {}).get("level"), agent_note=note)
+    return {"steps": conversation_steps(Conversation.load(conv.id)), "user_text": shown, **turn}
+
+
 @app.post("/api/conversations/{conversation_id}/steps/{idx}")
 def mark_step(conversation_id: str, idx: int, req: StepRequest, x_mechanic: str | None = Header(default=None)):
     conv = _conv(conversation_id)
     try:
-        out = set_step(conv, idx, req.done, _mechanic_name(x_mechanic))
+        out = set_step(conv, idx, req.done, _mechanic_name(x_mechanic))  # совместимость: галочка = «в норме»
     except KeyError as e:
         raise HTTPException(404, str(e))
     log_step(conv.id, None, "repair_step", str(idx), done=req.done, mechanic=_mechanic_name(x_mechanic))

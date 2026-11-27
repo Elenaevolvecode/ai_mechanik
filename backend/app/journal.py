@@ -19,48 +19,116 @@ def _plain(t: str) -> str:
     return re.sub(r"\*\*|__", "", t).strip()
 
 
-def steps_from_ui(ui: list[dict]) -> list[str]:
-    """Шаги из блока «Что сделать» последней карточки вердикта (или нумерованный список ответа по отклонению)."""
+_PAGE = re.compile(r"\[([^\]]*)\]\(page:([\w-]+)/(\d+)\)")
+RESULT_TITLE = {"ok": "в норме", "fail": "не в норме"}
+
+
+def step_items_from_ui(ui: list[dict]) -> list[dict]:
+    """Шаги из блока «Что сделать» последней карточки: заголовок, подпункты списком, ссылки на страницы шага."""
     for m in reversed(ui):
         if m.get("role") != "assistant" or not m.get("diagnosis"):
             continue
         text = ((m.get("card") or {}).get("sections") or {}).get("todo") or split_sections(m.get("text_ru") or m.get("text", ""))[0].get("todo", "")
-        steps, cur = [], None
+        steps = []
         for line in (text or "").splitlines():
             mm = _STEP.match(line)
             if mm:
-                cur = mm.group(2)
-                steps.append(cur)
-            elif cur is not None and line.strip() and not line.strip().startswith(("**",)):
-                steps[-1] += "; " + _BULLET.sub("", line.strip())
-        return [_plain(_BULLET.sub("", s)).strip(" ;") for s in steps]   # целиком: длинный пункт сворачивает интерфейс
+                steps.append({"raw": [mm.group(2)]})
+            elif steps and line.strip() and not line.strip().startswith("**"):
+                steps[-1]["raw"].append(_BULLET.sub("", line.strip()))
+        out = []
+        for st in steps:
+            raw = st["raw"]
+            cites = [{"label": lb, "manual_id": mid, "pdf_page": int(pg)} for r in raw for lb, mid, pg in _PAGE.findall(r)]
+            title = _plain(_BULLET.sub("", raw[0])).strip(" ;")
+            items = [_plain(x).strip(" ;") for x in raw[1:] if _plain(x).strip(" ;")]
+            out.append({"title": title, "items": items, "cites": cites})
+        return out
     return []
+
+
+def _step_text(st: dict) -> str:
+    """Шаг одной строкой (для журнала и агента): заголовок и подпункты без склейки «:;»."""
+    if not st["items"]:
+        return st["title"]
+    return st["title"].rstrip(" :") + ": " + "; ".join(st["items"])
+
+
+def steps_from_ui(ui: list[dict]) -> list[str]:
+    return [_step_text(st) for st in step_items_from_ui(ui)]
 
 
 def conversation_steps(conv) -> list[dict]:
     rows = {r["idx"]: r for r in db.query("SELECT * FROM repair_steps WHERE conversation_id = ?", (conv.id,))}
-    return [{"idx": i, "text": t, "done": bool(rows.get(i, {}).get("done")), "done_by": rows.get(i, {}).get("done_by"),
-             "done_at": rows.get(i, {}).get("done_at")} for i, t in enumerate(steps_from_ui(conv.ui))]
+    out = []
+    for i, st in enumerate(step_items_from_ui(conv.ui)):
+        r = rows.get(i, {})
+        result = r.get("result") or ("ok" if r.get("done") else None)
+        out.append({"idx": i, "text": _step_text(st), "title": st["title"], "items": st["items"], "cites": st["cites"],
+                    "result": result, "comment": r.get("comment"), "done": bool(result),
+                    "done_by": r.get("done_by"), "done_at": r.get("done_at")})
+    return out
 
 
-def set_step(conv, idx: int, done: bool, mechanic: str | None) -> list[dict]:
-    steps = steps_from_ui(conv.ui)
+def set_step(conv, idx: int, done: bool | None = None, mechanic: str | None = None, result: str | None = None,
+             comment: str | None = None) -> list[dict]:
+    """Результат осмотра по шагу: ok («в норме») / fail («не в норме») / None (снять) + необязательный комментарий."""
+    steps = step_items_from_ui(conv.ui)
     if not 0 <= idx < len(steps):
         raise KeyError("Нет такого шага")
-    db.execute("INSERT OR REPLACE INTO repair_steps(conversation_id, idx, vehicle_id, session_id, text, done, done_by, done_at) "
-               "VALUES (?,?,?,?,?,?,?,?)", (conv.id, idx, conv.vehicle_id, conv.session_id, steps[idx], int(done),
-                                            mechanic, db.now()))
+    if result is None and done is not None:
+        result = "ok" if done else None
+    if result not in (None, "ok", "fail"):
+        raise ValueError("Результат: ok или fail")
+    db.execute("INSERT OR REPLACE INTO repair_steps(conversation_id, idx, vehicle_id, session_id, text, done, done_by, done_at, "
+               "result, comment) VALUES (?,?,?,?,?,?,?,?,?,?)",
+               (conv.id, idx, conv.vehicle_id, conv.session_id, _step_text(steps[idx]), int(bool(result)), mechanic, db.now(),
+                result, (comment or "").strip()[:500] or None))
     return conversation_steps(conv)
 
 
+def result_turn_text(conv, idx: int) -> tuple[str, str]:
+    """(текст в чате, указание агенту) после результата осмотра: «не в норме» → предложить заявку по этому шагу;
+    «в норме» → следующая возможная причина, отклонение не закрывать; все в норме → дефектовка узла."""
+    steps = conversation_steps(conv)
+    st = steps[idx]
+    res = RESULT_TITLE.get(st["result"], "снята отметка")
+    comment = f" — {st['comment']}" if st["comment"] else ""
+    shown = f"📋 Шаг {idx + 1} «{st['title'].rstrip(' :')[:80]}»: {res}{comment}"
+    cites = ", ".join(f"[{c['label']}](page:{c['manual_id']}/{c['pdf_page']})" for c in st["cites"]) or "страница этого шага в карточке"
+    rest = [s for s in steps if not s["result"]]
+    if st["result"] == "fail":
+        note = (f"[Результат осмотра записан в журнал ремонта. Шаг «{st['text'][:300]}» НЕ В НОРМЕ{comment}. Коротко: что это "
+                f"значит для узла, какая работа нужна по руководству (только цифры и работы из найденных страниц), источник — "
+                f"{cites}. Предложи механику оформить заявку на эту работу (кнопка или команда «Создай заявку»), но сам "
+                f"create_ticket не вызывай.]")
+    elif st["result"] == "ok":
+        if rest:
+            note = (f"[Результат осмотра записан в журнал ремонта. Шаг «{st['text'][:300]}» В НОРМЕ{comment}. Отклонение по "
+                    "диагностике остаётся — не говори, что двигатель или узел исправен. Назови следующую возможную причину "
+                    "по руководству этого двигателя (если нужно — search_manual) и как её проверить; не повторяй уже "
+                    f"проверенные шаги. Непроверенные шаги карточки: {'; '.join(s['title'][:80] for s in rest)}.]")
+        else:
+            note = (f"[Результат осмотра записан в журнал ремонта. Шаг «{st['text'][:300]}» В НОРМЕ{comment}. ВСЕ шаги карточки "
+                    "проверены и в норме, а отклонение по диагностике остаётся: не говори «исправен». Рекомендуй дефектовку "
+                    "узла (по приоритету assessment) и предложи оформить заявку на дефектовку по команде механика.]")
+    else:
+        note = "[Механик снял отметку с шага — результат осмотра отменён. Коротко подтверди.]"
+    return shown, note
+
+
 def steps_summary_for_prompt(conv) -> str:
-    """Что уже сделано по этой проверке (для агента): новый механик продолжает с того же места."""
-    done = db.query("SELECT text, done_by, done_at FROM repair_steps WHERE vehicle_id = ? AND session_id = ? AND done = 1 "
-                    "ORDER BY done_at", (conv.vehicle_id, conv.session_id))
-    if not done:
+    """Результаты осмотра по этой проверке (для агента): новый механик продолжает с того же места."""
+    rows = db.query("SELECT text, done_by, done_at, result, comment FROM repair_steps WHERE vehicle_id = ? AND session_id = ? "
+                    "AND (result IS NOT NULL OR done = 1) ORDER BY done_at", (conv.vehicle_id, conv.session_id))
+    if not rows:
         return ""
-    items = "; ".join(f"«{d['text'][:120]}» ({d['done_by'] or 'механик'}, {d['done_at'][:16].replace('T', ' ')})" for d in done)
-    return f"\nЖурнал ремонта по этой проверке — уже выполнено: {items}. Не предлагай эти шаги заново, продолжай со следующего."
+    items = "; ".join(f"«{d['text'][:120]}» — {RESULT_TITLE.get(d['result'] or 'ok')}"
+                      f"{(' (' + d['comment'][:100] + ')') if d['comment'] else ''} [{d['done_by'] or 'механик'}, "
+                      f"{d['done_at'][:16].replace('T', ' ')}]" for d in rows)
+    return (f"\nЖурнал ремонта по этой проверке — результаты осмотра: {items}. Не предлагай эти шаги заново. «В норме» не "
+            "означает, что двигатель исправен: отклонение по диагностике остаётся. По шагу «не в норме» — предлагай заявку на "
+            "эту работу со ссылкой на страницу шага.")
 
 
 _AUTO = re.compile(r"^\s*получить результат диагностики\s*$|^\s*всё равно создать заявку|^я понимаю, что уверенность", re.I)
@@ -93,11 +161,13 @@ def vehicle_journal(vehicle_id: str) -> dict:
             e["updated_at"] = max(e["updated_at"], r["updated_at"])
         if steps_from_ui(ui):
             e["steps_conv"] = r["conversation_id"]
-    for s_ in db.query("SELECT conversation_id, session_id, idx, text, done, done_by, done_at FROM repair_steps "
+    for s_ in db.query("SELECT conversation_id, session_id, idx, text, done, done_by, done_at, result, comment FROM repair_steps "
                        "WHERE vehicle_id = ? ORDER BY done_at", (vehicle_id,)):
         e = entry(s_["session_id"])
-        e["activity"].append({"ts": s_["done_at"], "who": s_["done_by"], "kind": "step" if s_["done"] else "step_undo",
-                              "text": s_["text"]})
+        res = s_["result"] or ("ok" if s_["done"] else None)
+        e["activity"].append({"ts": s_["done_at"], "who": s_["done_by"],
+                              "kind": {"ok": "step_ok", "fail": "step_fail"}.get(res, "step_undo"),
+                              "text": s_["text"] + (f" — {s_['comment']}" if s_["comment"] else "")})
         e["updated_at"] = max(e["updated_at"], s_["done_at"] or "")
     tickets = db.query("SELECT ticket_id, created_at, session_id, anomaly_type, urgency, mechanic, conversation_id FROM tickets "
                        "WHERE vehicle_id = ? ORDER BY id", (vehicle_id,))
@@ -127,7 +197,8 @@ def vehicle_journal(vehicle_id: str) -> dict:
             p = people.setdefault(x["who"] or "механик не указан", {"name": x["who"] or "механик не указан", "questions": 0,
                                                                     "steps": 0, "tickets": 0, "support": 0,
                                                                     "first": x["ts"], "last": x["ts"]})
-            key = {"question": "questions", "step": "steps", "ticket": "tickets", "support": "support"}.get(x["kind"])
+            key = {"question": "questions", "step_ok": "steps", "step_fail": "steps", "ticket": "tickets",
+                   "support": "support"}.get(x["kind"])
             if key:
                 p[key] += 1
             p["last"] = x["ts"]
