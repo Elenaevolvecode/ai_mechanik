@@ -2,19 +2,25 @@ import { useState } from 'react'
 import { api } from './api.js'
 
 const URG = { high: 'высокий', medium: 'средний', low: 'низкий' }
+const URG_MEANING = {
+  high: 'дефектовка до выпуска в рейс',
+  medium: 'дефектовка на ближайшем ТО, машина работает под наблюдением',
+  low: 'машина работает, узел проверяется на следующей проверке',
+}
 
 export default function DraftCard({ draft, onTicket, onOpenPage, config }) {
   const [status, setStatus] = useState(draft.status || 'pending')
   const [ticket, setTicket] = useState(draft.ticket_id || null)
   const [err, setErr] = useState('')
   const [busy, setBusy] = useState(false)
+  const [urgency, setUrgency] = useState(draft.payload.urgency)  // окончательный выбор за механиком
   const p = draft.payload
   const manualId = (name) => config?.manuals?.find((m) => m.designation === name)?.id
 
   const confirm = async () => {
     setBusy(true); setErr('')
     try {
-      const r = await api.confirm(draft.draft_id)
+      const r = await api.confirm(draft.draft_id, urgency)
       setTicket(r.ticket_id); setStatus('sent'); onTicket?.(r.ticket_id)
     } catch (e) { setErr(e.message) }
     setBusy(false)
@@ -28,8 +34,19 @@ export default function DraftCard({ draft, onTicket, onOpenPage, config }) {
         <dt>Машина / проверка</dt><dd>{p.vehicle_id} / {p.session_id}</dd>
         <dt>Тип отклонения</dt><dd>{p.anomaly_type}</dd>
         <dt>Диагноз</dt><dd>{p.conclusion}</dd>
-        <dt>Приоритет</dt><dd><b>{URG[p.urgency]}</b>{draft.urgency_meaning ? ` — ${draft.urgency_meaning}` : ''}
-          {draft.urgency_basis && <div className="muted small">{draft.urgency_basis}</div>}</dd>
+        <dt>Приоритет — выберите (предложен агентом: {URG[p.urgency]})</dt>
+        <dd>
+          <div className="urg-choice">
+            {['high', 'medium', 'low'].map((u) => (
+              <button key={u} type="button" disabled={status !== 'pending' || busy}
+                className={'urg-opt ' + u + (urgency === u ? ' active' : '')} onClick={() => setUrgency(u)}>
+                <b>{URG[u]}</b>{u === p.urgency && <span className="muted small"> · предложен агентом</span>}
+                <span className="small">{URG_MEANING[u]}</span>
+              </button>
+            ))}
+          </div>
+          {draft.urgency_basis && <div className="muted small">Почему агент предложил: {draft.urgency_basis}</div>}
+        </dd>
         {draft.low_confidence_ack && <><dt>Внимание</dt><dd>⚠️ Уверенность модели низкая — заявка создана по решению механика после предупреждения</dd></>}
         <dt>Работы</dt><dd><ol>{p.operations.map((o, i) => <li key={i}>{o}</li>)}</ol></dd>
         <dt>Запчасти</dt><dd>{p.spare_parts.length ? <ul>{p.spare_parts.map((o, i) => <li key={i}>{o}</li>)}</ul> : '—'}</dd>

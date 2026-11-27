@@ -188,3 +188,38 @@ def test_ticket_refused_without_mechanic_request():
     c.ticket_requested = False
     res = tools.create_ticket(c, "x", ["y"], [], [{"manual": "236.01.01 РК", "pdf_page": 41}])
     assert "draft_id" not in res and "не просил" in res["error"]
+
+
+def _ready_draft():
+    c = _conv("M333YK47", "S-0005")
+    tools.search_manual(c, "форсунки давление начала впрыскивания")
+    ev = next(p for p in c.seen_pages if tools.page_evidence(c, p[0], p[1])[0])
+    res = tools.create_ticket(c, "Неисправность топливоподачи", ["Проверить форсунки"], [], [{"manual": ev[0], "pdf_page": ev[1]}])
+    c.save()
+    return res["draft_id"], res["draft"]["urgency"]
+
+
+def test_mechanic_can_change_urgency():
+    draft_id, proposed = _ready_draft()
+    out = tools.submit_draft(draft_id, "high")
+    assert out["urgency"] == "high" and out["urgency_proposed"] == proposed == "medium"
+    row = tools.db.query("SELECT urgency, payload_json FROM tickets WHERE ticket_id = ?", (out["ticket_id"],))[0]
+    assert row["urgency"] == "high" and '"urgency_changed_by_mechanic": true' in row["payload_json"]
+
+
+def test_double_confirm_creates_one_ticket():
+    """Одновременное двойное нажатие «Подтвердить» — одна заявка."""
+    from concurrent.futures import ThreadPoolExecutor
+    draft_id, _ = _ready_draft()
+
+    def press():
+        try:
+            return tools.submit_draft(draft_id)["ticket_id"]
+        except tools.ToolError as e:
+            return f"err:{e}"
+    with ThreadPoolExecutor(4) as pool:
+        results = list(pool.map(lambda _: press(), range(4)))
+    ids = {r for r in results if not r.startswith("err:")}
+    assert len(ids) == 1, results
+    n = tools.db.query("SELECT count(*) AS n FROM tickets WHERE draft_id = ?", (draft_id,))[0]["n"]
+    assert n == 1

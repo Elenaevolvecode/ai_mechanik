@@ -98,6 +98,14 @@ def execute(sql: str, params: tuple = ()) -> int:
         return cur.lastrowid
 
 
+def execute_count(sql: str, params: tuple = ()) -> int:
+    """Выполнить UPDATE/DELETE и вернуть число затронутых строк (для атомарных переходов статуса)."""
+    with _lock:
+        cur = conn().execute(sql, params)
+        conn().commit()
+        return cur.rowcount
+
+
 def query(sql: str, params: tuple = ()) -> list[dict]:
     with _lock:
         return [dict(r) for r in conn().execute(sql, params).fetchall()]

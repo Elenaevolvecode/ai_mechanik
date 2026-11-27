@@ -16,7 +16,7 @@ export const api = {
   conversation: (id) => request('GET', `/api/conversations/${id}`),
   send: (id, text, lang, voice = false) => request('POST', `/api/conversations/${id}/messages`, { text, lang, voice }),
   ack: (id) => request('POST', `/api/conversations/${id}/ack_low_confidence`),
-  confirm: (draftId) => request('POST', `/api/drafts/${draftId}/confirm`),
+  confirm: (draftId, urgency) => request('POST', `/api/drafts/${draftId}/confirm`, urgency ? { urgency } : undefined),
   cancel: (draftId) => request('POST', `/api/drafts/${draftId}/cancel`),
 }
 

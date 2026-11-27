@@ -433,34 +433,57 @@ def get_vehicle_history(conv: Conversation) -> dict:
     return h
 
 
-def submit_draft(draft_id: str) -> dict:
-    """Отправка подтверждённого механиком черновика в ТОиР (повторная проверка перед отправкой)."""
+URGENCY_LEVELS = ("low", "medium", "high")
+
+
+def submit_draft(draft_id: str, urgency: str | None = None) -> dict:
+    """Отправка подтверждённого механиком черновика в ТОиР (повторная проверка перед отправкой).
+    urgency — приоритет, выбранный механиком (окончательный выбор за ним); по умолчанию — предложенный агентом.
+    Двойное нажатие «Подтвердить» не создаёт вторую заявку: черновик атомарно переводится в статус «sending»."""
     rows = db.query("SELECT * FROM drafts WHERE draft_id = ?", (draft_id,))
     if not rows:
         raise ToolError("Черновик не найден")
     d = rows[0]
     if d["status"] == "sent":
         return {"ticket_id": d["ticket_id"], "status": "created", "already_sent": True}
-    if d["status"] != "pending":
-        raise ToolError(f"Черновик в статусе {d['status']}, отправить нельзя")
-    conv = Conversation.load(d["conversation_id"])
-    p = json.loads(d["payload_json"])
-    payload, errors, _ = validate_ticket(conv, p["conclusion"], p["operations"], p["spare_parts"], p["references"])
-    if errors:
-        raise ToolError("; ".join(errors))
-    resp = services.create_ticket(payload)
+    if urgency is not None and urgency not in URGENCY_LEVELS:
+        raise ToolError("Приоритет должен быть low, medium или high")
+    if not db.execute_count("UPDATE drafts SET status = 'sending' WHERE draft_id = ? AND status = 'pending'", (draft_id,)):
+        again = db.query("SELECT status, ticket_id FROM drafts WHERE draft_id = ?", (draft_id,))[0]
+        if again["status"] == "sent":
+            return {"ticket_id": again["ticket_id"], "status": "created", "already_sent": True}
+        if again["status"] == "sending":
+            raise ToolError("Заявка уже отправляется — дождитесь номера")
+        raise ToolError(f"Черновик в статусе {again['status']}, отправить нельзя")
+    try:
+        conv = Conversation.load(d["conversation_id"])
+        p = json.loads(d["payload_json"])
+        payload, errors, _ = validate_ticket(conv, p["conclusion"], p["operations"], p["spare_parts"], p["references"])
+        if errors:
+            raise ToolError("; ".join(errors))
+        proposed = payload["urgency"]
+        if urgency:
+            payload["urgency"] = urgency
+        resp = services.create_ticket(payload)
+    except Exception:
+        db.execute("UPDATE drafts SET status = 'pending' WHERE draft_id = ? AND status = 'sending'", (draft_id,))
+        raise
     ticket_id = resp["ticket_id"]
     db.execute("UPDATE drafts SET status = 'sent', ticket_id = ? WHERE draft_id = ?", (ticket_id, draft_id))
+    record = {**payload, "urgency_proposed": proposed, "urgency_changed_by_mechanic": payload["urgency"] != proposed}
     db.execute("INSERT INTO tickets(created_at, ticket_id, draft_id, conversation_id, vehicle_id, session_id, anomaly_type, "
                "urgency, payload_json) VALUES (?,?,?,?,?,?,?,?,?)",
                (db.now(), ticket_id, draft_id, conv.id, conv.vehicle_id, conv.session_id, payload["anomaly_type"],
-                payload["urgency"], db.dumps(payload)))
-    note = f"Механик подтвердил черновик {draft_id}. Заявка отправлена в ТОиР, номер {ticket_id}."
+                payload["urgency"], db.dumps(record)))
+    ru = {"low": "низкий", "medium": "средний", "high": "высокий"}
+    changed = f" Приоритет изменён механиком: {ru[proposed]} → {ru[payload['urgency']]}." if record["urgency_changed_by_mechanic"] else ""
+    note = f"Механик подтвердил черновик {draft_id}. Заявка отправлена в ТОиР, номер {ticket_id}.{changed}"
     conv.messages.append({"role": "user", "content": f"[система] {note}"})
-    conv.ui.append({"role": "system", "kind": "ticket", "text": f"✅ Заявка {ticket_id} создана", "ticket_id": ticket_id})
+    conv.ui.append({"role": "system", "kind": "ticket", "text": f"✅ Заявка {ticket_id} создана{changed}", "ticket_id": ticket_id})
     conv.save()
-    log_step(conv.id, None, "ticket", "submit_draft", draft_id=draft_id, ticket_id=ticket_id, payload=payload)
-    return {"ticket_id": ticket_id, "status": resp.get("status", "created")}
+    log_step(conv.id, None, "ticket", "submit_draft", draft_id=draft_id, ticket_id=ticket_id, payload=record)
+    return {"ticket_id": ticket_id, "status": resp.get("status", "created"), "urgency": payload["urgency"],
+            "urgency_proposed": proposed}
 
 
 def cancel_draft(draft_id: str):

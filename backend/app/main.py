@@ -153,10 +153,14 @@ def admin_warmup(token: str | None = None):
     return warmup(render_page=lambda mid, page: _render(mid, page, 1.6))
 
 
+class ConfirmRequest(BaseModel):
+    urgency: str | None = Field(default=None, pattern="^(low|medium|high)$")  # приоритет, выбранный механиком
+
+
 @app.post("/api/drafts/{draft_id}/confirm")
-def confirm_draft(draft_id: str):
+def confirm_draft(draft_id: str, req: ConfirmRequest | None = None):
     try:
-        return submit_draft(draft_id)
+        return submit_draft(draft_id, (req.urgency if req else None))
     except ToolError as e:
         raise HTTPException(409, str(e))
     except services.ServiceError as e:

@@ -202,3 +202,9 @@ button { font: inherit; cursor: pointer; }
 .rec-text { white-space: pre-wrap; font-family: inherit; font-size: 14px; background: var(--bg); padding: 10px; border-radius: 8px; margin: 6px 0 10px; }
 .warmup { margin-top: 16px; display: flex; flex-direction: column; gap: 6px; }
 .warmup button { min-height: 44px; border-radius: 12px; border: 1px dashed var(--muted); background: transparent; color: var(--muted); font-size: 15px; }
+.urg-choice { display: flex; flex-direction: column; gap: 6px; margin: 4px 0; }
+.urg-opt { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; min-height: 52px; padding: 8px 12px; border-radius: 10px;
+  border: 2px solid var(--border); background: var(--card); color: var(--text); text-align: left; font-size: 15px; }
+.urg-opt.active.high { border-color: var(--bad-b); background: var(--bad); }
+.urg-opt.active.medium { border-color: var(--warn-b); background: var(--warn); }
+.urg-opt.active.low { border-color: var(--ok-b); background: var(--ok); }
