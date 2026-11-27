@@ -263,3 +263,16 @@ def test_toir_number_reuse_after_restart(monkeypatch):
     tools.submit_draft(d2)
     rows = tools.db.query("SELECT payload_json FROM tickets WHERE ticket_id = 'TKT-REUSED'")
     assert len(rows) == 2 and "toir_number_reused" in rows[1]["payload_json"]
+
+
+def test_unverified_quote_line_removed():
+    from app.agent import drop_unverified_quotes
+    reply = "Прямого запрета нет.\n«При стуке немедленно остановить двигатель» [РЭ, стр. 52](page:yamz236_re/52).\nПерегнать можно."
+    out = drop_unverified_quotes(reply, ["При стуке немедленно остановить двигатель"])
+    assert "немедленно" not in out and "Перегнать можно." in out and "убрана" in out
+
+
+def test_button_names_are_not_quotes():
+    from app.agent import check_quotes
+    c = _conv("M333YK47", "S-0005")
+    assert check_quotes(c, "Нажмите «Всё равно создать заявку» или «Подтвердить и отправить».") == []

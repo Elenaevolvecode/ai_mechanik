@@ -106,6 +106,8 @@ def run(name, spec, confirm=True):
         refusal = msg.get("ticket_refusal") or refusal
         if foreign:
             problems.append(f"ссылки на чужие руководства: {foreign}")
+        if bad_quotes:
+            problems.append(f"цитаты, которых нет на найденных страницах: {bad_quotes}")
     last_text = turns[-1]["answer"] if turns else ""
     last_ru = (Conversation.load(conv.id).ui[-1].get("text_ru") or last_text) if turns else ""
     for word in checks.get("contains", []):
