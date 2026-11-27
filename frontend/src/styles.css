@@ -269,3 +269,11 @@ button { font: inherit; cursor: pointer; }
 .res-ok, .res-fail { min-height: 52px; border-radius: 12px; font-size: 17px; font-weight: 800; color: inherit; }
 .res-ok { background: var(--ok); border: 2px solid var(--ok-b); }
 .res-fail { background: var(--bad); border: 2px solid var(--bad-b); }
+
+details.where > summary { cursor: pointer; list-style: none; }
+details.where > summary::-webkit-details-marker { display: none; }
+details.where > summary h4 { display: inline; }
+details.where > summary h4::after { content: ' ▸'; color: var(--accent); }
+details.where[open] > summary h4::after { content: ' ▾'; }
+.ticket-btn { margin-top: 10px; width: 100%; min-height: 52px; border: none; border-radius: 12px; background: var(--accent);
+  color: var(--accent-text, #fff); font-size: 17px; font-weight: 800; }

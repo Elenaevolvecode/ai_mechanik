@@ -660,3 +660,25 @@ def test_ticket_gets_procedure_page_first():
     res2 = tools.create_ticket(c, "Сбит угол опережения", ["Отрегулировать угол опережения впрыска"], [],
                                [{"manual": table[0], "pdf_page": table[1]}, {"manual": proc[0][0], "pdf_page": 31}])
     assert res2["draft"]["references"][0]["pdf_page"] == 31   # модель дала процедуру второй — ставим первой
+
+
+def test_limits_hidden_without_manual_and_ticket_button_rules():
+    from app.card import build_card
+    from app.agent import ticket_offer_allowed
+    d, a = {"status": "anomaly"}, {"decision": "repair"}
+    c1 = build_card("**Что сделать**\n1. x\n\n**Ограничения**\nРешение по звуку и дефектовке.", d, a)
+    assert "limits" not in c1["sections"]
+    c2 = build_card("**Ограничения**\n«Не допускается работа при давлении ниже 100 кПа» [РЭ, стр. 19](page:yamz236_re/19)", d, a)
+    assert "limits" in c2["sections"]
+    c3 = build_card("**Ограничения**\nРекомендация: не выпускать в рейс до дефектовки (высокий приоритет).", d, a)
+    assert "limits" in c3["sections"]
+    tools.db.execute("DELETE FROM tickets WHERE vehicle_id = 'A101AA01' AND session_id = 'S-1002'")  # независимо от порядка
+    rep = _conv("A101AA01", "S-1002")          # ремонт, есть найденные страницы-доказательства
+    tools.search_manual(rep, "форсунки давление начала впрыскивания")
+    assert ticket_offer_allowed(rep)
+    assert not ticket_offer_allowed(_conv("A102AA01", "S-1011"))   # норма
+    assert not ticket_offer_allowed(_conv("A102AA01", "S-1013"))   # сбой записи
+    low = _conv("A103AA01", "S-1021")                               # низкая уверенность без подтверждения
+    assert not ticket_offer_allowed(low)
+    tools.db.execute("INSERT INTO tickets(created_at, ticket_id, vehicle_id, session_id) VALUES ('t','TKT-X','A101AA01','S-1002')")
+    assert not ticket_offer_allowed(rep)                            # заявка по проверке уже есть

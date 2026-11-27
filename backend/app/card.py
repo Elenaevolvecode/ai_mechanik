@@ -60,4 +60,7 @@ def build_card(reply: str, diagnosis: dict | None, assessment: dict | None) -> d
     if not diagnosis or not assessment:
         return None
     sections, intro = split_sections(reply)
+    lim = sections.get("limits", "")
+    if lim and not _CITE.search(lim) and "рекомендация" not in lim.lower():
+        sections.pop("limits")  # ограничений по руководству нет (общие слова вроде «решение по звуку») — раздел не показываем
     return {"decision": assessment["decision"], "sections": sections, "intro": intro, "cites": cites(reply)}

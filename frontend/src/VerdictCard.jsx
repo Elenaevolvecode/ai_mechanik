@@ -11,6 +11,7 @@ export const DECISION = {
 }
 const URG = { high: 'высокий', medium: 'средний', low: 'низкий' }
 const QUALITY = { good: 'хорошая', warning: 'с помехами', bad: 'плохая' }
+const pagesWord = (n) => `${n} ${n % 10 === 1 && n % 100 !== 11 ? 'страница' : [2, 3, 4].includes(n % 10) && ![12, 13, 14].includes(n % 100) ? 'страницы' : 'страниц'}`
 const pct = (x) => (x == null ? '—' : `${Math.round(x * 100)}%`)
 
 const BLOCKS = [
@@ -19,7 +20,7 @@ const BLOCKS = [
   ['todo', '🛠', 'Что сделать'],
 ]
 
-export default function VerdictCard({ card, diagnosis, links, onOpenPage, onAck, busy, config }) {
+export default function VerdictCard({ card, diagnosis, links, onOpenPage, onAck, busy, config, onTicket }) {
   const { result: d, assessment: a } = diagnosis
   const s = DECISION[a.decision] || DECISION.failed
   const sec = card?.sections || {}
@@ -63,8 +64,8 @@ export default function VerdictCard({ card, diagnosis, links, onOpenPage, onAck,
           </section>
         ))}
         {card?.cites?.length > 0 && (
-          <section className="vblock where">
-            <h4>📄 Где в руководстве</h4>
+          <details className="vblock where">
+            <summary><h4>📄 Где в руководстве — {pagesWord(card.cites.length)}</h4></summary>
             <div className="cites">
               {card.cites.map((c) => (
                 <button key={c.manual_id + c.pdf_page} className="ref big"
@@ -73,7 +74,7 @@ export default function VerdictCard({ card, diagnosis, links, onOpenPage, onAck,
                 </button>
               ))}
             </div>
-          </section>
+          </details>
         )}
         <TrendChart vehicleId={d.vehicle_id} sessionId={d.session_id} />
         {sec.parts && (

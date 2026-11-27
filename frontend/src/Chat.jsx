@@ -9,7 +9,7 @@ import { canListen, canSpeak, listen, speak, stopSpeaking } from './voice.js'
 import DraftCard from './DraftCard.jsx'
 import { StepsPanel } from './Journal.jsx'
 
-const QUICK = ['Можно ли своим ходом перегнать машину на базу?', 'Почему это опасно?', 'Создать заявку']
+const QUICK = ['Можно ли своим ходом перегнать машину на базу?', 'Почему это опасно?']
 
 export default function Chat({ conv, config, lang }) {
   const [messages, setMessages] = useState(conv.messages || [])
@@ -128,7 +128,7 @@ export default function Chat({ conv, config, lang }) {
 
   const lastDiagIdx = messages.map((m) => Boolean(m.diagnosis)).lastIndexOf(true)
   const decision = diagnosis?.assessment?.decision
-  const quick = decision === 'repair' ? QUICK : QUICK.slice(0, 2)
+  const quick = QUICK
 
   return (
     <main className="chat">
@@ -166,6 +166,9 @@ export default function Chat({ conv, config, lang }) {
                   m.support_request
                     ? <div className="support-done">📨 Запрос в техподдержку <b>{m.support_request.number}</b> создан</div>
                     : <button className="support-btn" disabled={busy} onClick={() => support(i)}>📨 Запрос в техподдержку</button>
+                )}
+                {m.offer_ticket && i === messages.length - 1 && !busy && (
+                  <button className="ticket-btn" onClick={() => send('Создай заявку')}>📝 Создать заявку</button>
                 )}
                 {m.ticket_refusal && <RefusalCard refusal={m.ticket_refusal} />}
                 {m.drafts?.map((d) => (

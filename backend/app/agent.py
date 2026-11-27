@@ -197,6 +197,9 @@ def _from_cache(conv: Conversation, turn_id: str, user_text: str) -> dict | None
     conv.seen_pages = state["seen_pages"]
     conv.ui.append({"role": "user", "text": user_text})
     item["cached"] = True
+    item.pop("offer_ticket", None)  # заявку по проверке могли уже создать — кнопку пересчитываем
+    if ticket_offer_allowed(conv) and re.search(r"заявк", item.get("text_ru") or item.get("text", ""), re.I):
+        item["offer_ticket"] = True
     conv.ui.append(item)
     conv.save()
     d, a = conv.diagnosis or {}, conv.assessment or {}
@@ -366,6 +369,8 @@ def run_turn(conv: Conversation, user_text: str, lang: str | None = None, voice:
         item["text_ru"] = reply_ru
     if drafts:
         item["drafts"] = drafts
+    elif ticket_offer_allowed(conv) and re.search(r"заявк", reply_ru or reply, re.I) and not refusal:
+        item["offer_ticket"] = True   # под сообщением — кнопка «Создать заявку» (отправляет команду механика)
     if conv.diagnosis and conv.diagnosis.get("security_warning") and diagnosis_changed:
         item["security_warning"] = conv.diagnosis["security_warning"]   # показывается плашкой в карточке — в тексте не дублируем
         drop = lambda t: "\n".join(ln for ln in t.split("\n") if "посторонн" not in ln.lower()).strip()  # noqa: E731
@@ -728,6 +733,25 @@ def drop_unsourced_steps(reply: str) -> tuple[str, list[str]]:
             kept = ["Шагов со ссылкой на страницу руководства не найдено — рекомендуется дефектовка узла.", ""]
         out += pre + kept
     return "\n".join(out), removed
+
+
+def ticket_offer_allowed(conv: Conversation) -> bool:
+    """Кнопку «Создать заявку» показываем, только если заявку можно создать: ремонт (или низкая уверенность после
+    подтверждения механика), заявки по этой проверке ещё нет, среди найденных страниц есть доказательство по узлу."""
+    from .tools import page_evidence
+    a = conv.assessment or {}
+    if a.get("ticket_policy") == "allowed":
+        pass
+    elif a.get("ticket_policy") == "after_ack" and conv.low_conf_ack:
+        pass
+    else:
+        return False
+    if db.query("SELECT 1 FROM tickets WHERE vehicle_id = ? AND session_id = ? LIMIT 1", (conv.vehicle_id, conv.session_id)):
+        return False
+    try:
+        return any(page_evidence(conv, m, p)[0] for m, p in conv.seen_pages)
+    except Exception:
+        return False
 
 
 def drop_empty_sections(reply: str) -> str:
