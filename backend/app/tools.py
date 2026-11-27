@@ -18,6 +18,7 @@ from .manuals import BY_DESIGNATION, BY_ID, manuals_for_engine
 from .config import settings
 from .policy import UNIT_KEYWORDS, assess
 from .security import INJECTION_WARNING, sanitize_ml_result
+from .evidence import has_action_sentence
 from .rag import get_index
 
 log = logging.getLogger(__name__)
@@ -449,6 +450,8 @@ def page_evidence(conv: Conversation, manual: str, page: int) -> tuple[bool, str
     pat = UNIT_KEYWORDS.get(a_type or "")
     if pat and not re.search(pat, text):
         return False, f"на странице не упомянут узел «{fleet.fault_types().get(a_type, a_type)}»"
+    if not has_action_sentence(text, pat):
+        return False, "на странице про этот узел только запреты или правила эксплуатации — нет проверки, регулировки или нормы"
     return True, ""
 
 

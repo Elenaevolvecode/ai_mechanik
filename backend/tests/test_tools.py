@@ -780,3 +780,19 @@ def test_ticket_button_only_at_end_of_inspection(monkeypatch):
     cl.post(f"/api/conversations/{c.id}/steps/0/result", json={"result": "ok"})
     r = cl.post(f"/api/conversations/{c.id}/steps/2/result", json={"result": "ok"}).json()
     assert r["message"]["offer_ticket"] and r["summary"]["ticket_offer"] and "Осмотр завершён." in r["message"]["text"]
+
+
+def test_warning_quote_is_not_step_evidence():
+    from app.agent import drop_unsourced_steps
+    from app.evidence import has_action_sentence, is_warning_only
+    w = ("С целью предотвращения «разноса» двигателя в зимний период эксплуатации категорически запрещается обливать "
+         "топливный насос высокого давления перед пуском горячей водой")
+    assert is_warning_only(w) and is_warning_only("Запрещается мойка топливного насоса водой под напором")
+    assert not is_warning_only("Все форсунки отрегулировать на давление начала впрыскивания 22,6+0,8 МПа")
+    assert not is_warning_only("Не допускается давление ниже 100 кПа")   # норма в запрете — это норма
+    r = ("**Что сделать**\n1. Проверить давление: «Все форсунки отрегулировать на давление начала впрыскивания 22,6+0,8 МПа» "
+         "[РЭ, стр. 37](page:yamz236_re/37)\n2. Проверить крепление и состояние ТНВД: «" + w + "» [РЭ, стр. 37](page:yamz236_re/37)\n\n**Запчасти**\n—")
+    out, removed = drop_unsourced_steps(r)
+    assert "ТНВД" not in out and removed and "1. Проверить давление" in out
+    assert not has_action_sentence(w + ". Запрещается мойка насоса водой под напором.", r"насос")
+    assert has_action_sentence("Проверить затяжку болтов крепления насоса. " + w, r"насос")

@@ -9,6 +9,7 @@ from .agent_log import log_step
 from .card import build_card
 from .config import settings
 from .manuals import manuals_for_engine
+from .evidence import is_warning_only
 from .journal import steps_summary_for_prompt
 from .tools import TOOL_SCHEMAS, Conversation, needs_translation, run_tool
 
@@ -64,6 +65,9 @@ SYSTEM_STATIC = """Ты — «Цифровой механик», помощни�
    repair — объяснить, предложить заявку.
 5а. В ответе не используй английские названия полей и коды (anomaly_score, confidence, medium, high и т. п.):
    «отклонение 76 %», «уверенность 73 %», «приоритет средний».
+5б. Цитата у шага «Что сделать» и ссылка в заявке — только на текст о самом действии проверки, регулировки, замены или
+   норме для этого шага. Запреты, предупреждения и правила эксплуатации («запрещается обливать насос горячей водой»)
+   доказательством шага не являются: нет подходящей цитаты — шаг не пиши.
 6. Ответ по отклонению: **Что случилось** (1 фраза) / **Чем грозит** (1–2 фразы, гипотезы помечены, динамика из
    history.summary) / **Что сделать** (шаги только по этому типу неисправности — узлы из assessment.search_hints, каждый
    с нормативом цитатой со ссылкой; шаг без найденного норматива — без цифр) / **Возможный ремонт** / **Запчасти**
@@ -757,7 +761,9 @@ def drop_unsourced_steps(reply: str) -> tuple[str, list[str]]:
         kept, n = [], 0
         for st in steps:
             body = [ln for ln in st if ln.strip()]
-            if any(_PAGE_LINK.search(ln) for ln in body):
+            quotes = [q for ln in body for q in re.findall(r"«([^»]{8,})»", ln)]
+            warn_only = bool(quotes) and all(is_warning_only(q) for q in quotes)   # запрет/правило эксплуатации — не доказательство
+            if any(_PAGE_LINK.search(ln) for ln in body) and not warn_only:
                 n += 1
                 st[0] = _NUM_STEP.sub(f"{n}. ", st[0], count=1)
                 st = [re.sub(r"(зачем\s*:.*)", lambda mm: re.sub(r"\s*\d+(?:[.,]\d+)?\s*\S*", "", mm.group(1))
