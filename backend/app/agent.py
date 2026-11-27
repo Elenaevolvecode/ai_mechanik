@@ -529,6 +529,7 @@ def fix_hypothesis_quotes(reply: str) -> str:
 
 _BAN = re.compile(r"запре(?:щ|т)\w*", re.IGNORECASE)
 _NO_BAN = re.compile(r"\bне\s+запрещ|запрет\w*[^.]{0,40}\bнет\b|\bнет\b[^.]{0,40}запрет|без\s+запрет", re.IGNORECASE)
+_SOFT_BAN = re.compile(r"нельзя|не\s+допуска\w*|только\s+после|не\s+выпуска\w*|не\s+выпускать|недопустим\w*", re.IGNORECASE)
 _BAN_RECOMMEND = {
     "high": "Рекомендация: не выпускать в рейс до дефектовки (высокий приоритет).",
     "medium": "Рекомендация: дефектовка на ближайшем ТО, до неё — эксплуатация под наблюдением (средний приоритет).",
@@ -542,8 +543,10 @@ def fix_unquoted_bans(conv: Conversation, reply: str) -> str:
     urgency = (conv.assessment or {}).get("urgency") or "medium"
     out = []
     for line in reply.split("\n"):
-        if _BAN.search(line) and not _PAGE_LINK.search(line) and not _NO_BAN.search(line):
-            if re.search(r"рейс|выпуск|эксплуатац|ехать|движени", line, re.IGNORECASE):
+        trip = re.search(r"рейс|выпуск|эксплуатац|ехать|движени", line, re.IGNORECASE)
+        soft_ban = trip and _SOFT_BAN.search(line) and not re.search(r"^\s*(?:[-*•]\s*)?\**рекомендац", line, re.IGNORECASE)
+        if (_BAN.search(line) or soft_ban) and not _PAGE_LINK.search(line) and not _NO_BAN.search(line):
+            if trip:
                 prefix = re.match(r"^\s*(?:[-*•]|\d+[.)])?\s*", line).group(0)
                 line = prefix + _BAN_RECOMMEND.get(urgency, _BAN_RECOMMEND["medium"])
             else:

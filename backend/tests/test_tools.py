@@ -532,3 +532,16 @@ def test_health_shows_version_and_counts():
     from app.main import app
     h = TestClient(app).get("/api/health").json()
     assert "version" in h and "conversations" in h and "answer_cache" in h
+
+
+def test_soft_ban_and_contradiction_relevance():
+    from app.agent import fix_unquoted_bans
+    c = _conv("A101AA01", "S-1002")
+    c.assessment = {"urgency": "medium"}
+    out = fix_unquoted_bans(c, "**Ограничения**\nВыпуск в рейс возможен только после дефектовки и устранения причины.")
+    assert "только после" not in out and "под наблюдением" in out
+    assert "Рекомендация: не выпускать" in fix_unquoted_bans(c, "Рекомендация: не выпускать в рейс до дефектовки.")  # своё не трогаем
+    contr = {"a": "Тепловые зазоры регулировать на холодном двигателе или менее чем через 15 минут после его остановки",
+             "b": "Проверку регулировки зазоров в клапанном механизме производить на холодном двигателе или не ранее, чем через 15 минут"}
+    assert tools.contradiction_relevant(contr, ["Когда регулировать тепловые зазоры клапанов?"])
+    assert not tools.contradiction_relevant(contr, ["угол опережения впрыска топлива", "давление начала впрыскивания форсунки"])

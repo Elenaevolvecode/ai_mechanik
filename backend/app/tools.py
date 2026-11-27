@@ -355,9 +355,26 @@ def search_manual(conv: Conversation, queries: list | None = None, query: str | 
                                        "обе формулировки, или более строгое требование), — отдельной строкой «Рекомендация: … — "
                                        "потому что …». Иначе: «Вывести решение из руководства нельзя — нажмите «Запрос в "
                                        "техподдержку»».")}
-               if (contr := _remember_contradictions(conv, find_contradictions([(r["manual"], r["pdf_page"]) for r in results])))
+               if (contr := _remember_contradictions(conv, [c for c in find_contradictions([(r["manual"], r["pdf_page"]) for r in results])
+                                                             if contradiction_relevant(c, qs)]))
                else {}),
             **_resolution_hints([(r["manual"], r["pdf_page"]) for r in results])}
+
+
+_GENERIC_STEMS = {"двига", "минут", "после", "остан", "прове", "регул", "произ", "через", "менее", "ранее", "холод",
+                  "нача", "оконч", "обкат", "должн", "необх"}
+
+
+def _stems(text: str) -> set[str]:
+    return {w[:5].lower() for w in re.findall(r"[А-Яа-яЁё]{4,}", text)} - _GENERIC_STEMS
+
+
+def contradiction_relevant(c: dict, queries: list[str]) -> bool:
+    """Противоречие показываем, только если запрос про ту же деталь: общие значимые слова у запроса и обеих цитат.
+    Поиск по топливной аппаратуре находит страницу, где рядом сказано про зазоры клапанов, — это не повод
+    вносить противоречие по зазорам в карточку F08."""
+    q = set().union(*(_stems(x) for x in queries)) if queries else set()
+    return bool(q & _stems(c["a"]) & _stems(c["b"]))
 
 
 def _remember_contradictions(conv: Conversation, contr: list[dict]) -> list[dict]:
