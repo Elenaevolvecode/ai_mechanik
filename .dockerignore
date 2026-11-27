@@ -11,3 +11,7 @@ manuals
 **/__pycache__
 .pytest_cache
 .venv
+mock/data
+materials
+docs/*.docx
+backend/tests/data/*.sqlite3

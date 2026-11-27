@@ -65,9 +65,10 @@ say "3/7 Код приложения ($APP_DIR)"
 export GIT_TERMINAL_PROMPT=0
 git_get "$APP_REPO" "$APP_DIR" "$APP_BRANCH"
 
-say "4/7 PDF руководств из приватного репозитория ($MAN_DIR)"
+say "4/7 PDF руководств и материалы задачи из приватного репозитория ($MAN_DIR)"
 if [ -d "$MAN_DIR/.git" ] && ls "$MAN_DIR"/*.pdf >/dev/null 2>&1; then
-  echo "Уже скачаны: $(ls "$MAN_DIR"/*.pdf | wc -l) PDF"
+  git_get "$MAN_REPO" "$MAN_DIR" main   # обновить (могли добавиться материалы задачи)
+  echo "PDF: $(ls "$MAN_DIR"/*.pdf | wc -l)"
 else
   rm -rf "$MAN_DIR"
   git_get "$MAN_REPO" "$MAN_DIR" main
@@ -99,7 +100,9 @@ if [ -z "${DOMAIN:-}" ]; then
   IP=$(curl -fsS -4 https://ifconfig.me || curl -fsS -4 https://api.ipify.org) || fail "Не удалось узнать IP сервера"
   DOMAIN="${IP//./-}.sslip.io"
 fi
-printf 'DOMAIN=%s\nMANUALS_HOST_DIR=%s\n' "$DOMAIN" "$MAN_DIR" > "$DEPLOY_ENV"
+{ grep -vE '^(DOMAIN|MANUALS_HOST_DIR)=' "$DEPLOY_ENV" 2>/dev/null || true; printf 'DOMAIN=%s\nMANUALS_HOST_DIR=%s\n' "$DOMAIN" "$MAN_DIR"; } > "$DEPLOY_ENV.tmp"
+mv "$DEPLOY_ENV.tmp" "$DEPLOY_ENV"
+bash "$APP_DIR/deploy/materials.sh"   # данные заглушек: ai_mech/materials или MATERIALS_URL
 
 cd "$APP_DIR/deploy"
 mkdir -p "$APP_DIR/data" "$APP_DIR/logs"

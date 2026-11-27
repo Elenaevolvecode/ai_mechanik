@@ -1,0 +1,314 @@
+{
+  "schema_version": "synthetic-test",
+  "synthetic": true,
+  "note": "Собственные синтетические данные для юнит-тестов",
+  "vehicles": [
+    {
+      "vehicle_id": "A101AA01",
+      "garage_no": "Т-101",
+      "make": "ТестМаш",
+      "model": "ТМ-1",
+      "vehicle_type": "грузовой",
+      "engine_model": "ЯМЗ-236М2",
+      "fuel": "дизель",
+      "sessions": [
+        {
+          "session_id": "S-1001",
+          "checked_at": "2030-01-01T10:00:00+03:00",
+          "status": "anomaly",
+          "anomaly_type": "F08",
+          "anomaly_title": "Топливная аппаратура дизеля (тест)",
+          "anomaly_score": 0.17,
+          "confidence": 0.7,
+          "signal_quality": "good",
+          "description": "Синтетика: дизельная топливоподача",
+          "model_version": "synthetic-v1",
+          "vehicle_id": "A101AA01"
+        },
+        {
+          "session_id": "S-1002",
+          "checked_at": "2030-01-15T10:00:00+03:00",
+          "status": "anomaly",
+          "anomaly_type": "F08",
+          "anomaly_title": "Топливная аппаратура дизеля (тест)",
+          "anomaly_score": 0.76,
+          "confidence": 0.73,
+          "signal_quality": "good",
+          "description": "Синтетика: жёсткая работа, дымный выхлоп",
+          "model_version": "synthetic-v1",
+          "vehicle_id": "A101AA01"
+        }
+      ]
+    },
+    {
+      "vehicle_id": "A102AA01",
+      "garage_no": "Т-102",
+      "make": "ТестМаш",
+      "model": "ТМ-1",
+      "vehicle_type": "грузовой",
+      "engine_model": "ЯМЗ-236М2",
+      "fuel": "дизель",
+      "sessions": [
+        {
+          "session_id": "S-1011",
+          "checked_at": "2030-01-01T10:00:00+03:00",
+          "status": "normal",
+          "anomaly_type": null,
+          "anomaly_title": null,
+          "anomaly_score": null,
+          "confidence": null,
+          "signal_quality": "good",
+          "description": "Синтетическая запись",
+          "model_version": "synthetic-v1",
+          "vehicle_id": "A102AA01"
+        },
+        {
+          "session_id": "S-1012",
+          "checked_at": "2030-01-08T10:00:00+03:00",
+          "status": "normal",
+          "anomaly_type": null,
+          "anomaly_title": null,
+          "anomaly_score": null,
+          "confidence": null,
+          "signal_quality": "good",
+          "description": "Синтетическая запись",
+          "model_version": "synthetic-v1",
+          "vehicle_id": "A102AA01"
+        },
+        {
+          "session_id": "S-1013",
+          "checked_at": "2030-01-15T10:00:00+03:00",
+          "status": "check_failed",
+          "anomaly_type": null,
+          "anomaly_title": null,
+          "anomaly_score": null,
+          "confidence": null,
+          "signal_quality": "bad",
+          "description": "Синтетическая запись",
+          "model_version": "synthetic-v1",
+          "vehicle_id": "A102AA01"
+        }
+      ]
+    },
+    {
+      "vehicle_id": "A103AA01",
+      "garage_no": "Т-103",
+      "make": "ТестМаш",
+      "model": "ТМ-2",
+      "vehicle_type": "грузовой",
+      "engine_model": "ЯМЗ-536",
+      "fuel": "дизель",
+      "sessions": [
+        {
+          "session_id": "S-1022",
+          "checked_at": "2030-01-01T10:00:00+03:00",
+          "status": "anomaly",
+          "anomaly_type": "F02",
+          "anomaly_title": "Давление в системе смазки (тест)",
+          "anomaly_score": 0.7,
+          "confidence": 0.8,
+          "signal_quality": "good",
+          "description": "Синтетика: низкое давление масла",
+          "model_version": "synthetic-v1",
+          "vehicle_id": "A103AA01"
+        },
+        {
+          "session_id": "S-1021",
+          "checked_at": "2030-01-15T10:00:00+03:00",
+          "status": "anomaly",
+          "anomaly_type": "F03",
+          "anomaly_title": "Система охлаждения (тест)",
+          "anomaly_score": 0.7,
+          "confidence": 0.65,
+          "signal_quality": "warning",
+          "description": "Синтетика: перегрев, охлаждающая жидкость в масле",
+          "model_version": "synthetic-v1",
+          "vehicle_id": "A103AA01"
+        }
+      ]
+    },
+    {
+      "vehicle_id": "A104AA01",
+      "garage_no": "Т-104",
+      "make": "ТестАвто",
+      "model": "ТА-3",
+      "vehicle_type": "автобус",
+      "engine_model": "ЗМЗ-5234.10",
+      "fuel": "бензин",
+      "sessions": [
+        {
+          "session_id": "S-1031",
+          "checked_at": "2030-01-01T10:00:00+03:00",
+          "status": "anomaly",
+          "anomaly_type": "F04",
+          "anomaly_title": "Ремни навесных агрегатов (тест)",
+          "anomaly_score": 0.65,
+          "confidence": 0.7,
+          "signal_quality": "warning",
+          "description": "Синтетика: ремённый привод агрегатов",
+          "model_version": "synthetic-v1",
+          "vehicle_id": "A104AA01"
+        },
+        {
+          "session_id": "S-1032",
+          "checked_at": "2030-01-15T10:00:00+03:00",
+          "status": "normal",
+          "anomaly_type": null,
+          "anomaly_title": null,
+          "anomaly_score": null,
+          "confidence": null,
+          "signal_quality": "good",
+          "description": "Синтетическая запись",
+          "model_version": "synthetic-v1",
+          "vehicle_id": "A104AA01"
+        }
+      ]
+    },
+    {
+      "vehicle_id": "A105AA01",
+      "garage_no": "Т-105",
+      "make": "ТестАвто",
+      "model": "ТА-4",
+      "vehicle_type": "фургон",
+      "engine_model": "ЗМЗ-40904.10",
+      "fuel": "бензин",
+      "sessions": [
+        {
+          "session_id": "S-1040",
+          "checked_at": "2030-01-01T10:00:00+03:00",
+          "status": "normal",
+          "anomaly_type": null,
+          "anomaly_title": null,
+          "anomaly_score": null,
+          "confidence": null,
+          "signal_quality": "good",
+          "description": "Синтетическая запись",
+          "model_version": "synthetic-v1",
+          "vehicle_id": "A105AA01"
+        },
+        {
+          "session_id": "S-1041",
+          "checked_at": "2030-01-08T10:00:00+03:00",
+          "status": "anomaly",
+          "anomaly_type": "F14",
+          "anomaly_title": "Привод ГРМ цепью (тест)",
+          "anomaly_score": 0.7,
+          "confidence": 0.8,
+          "signal_quality": "good",
+          "description": "Синтетика: цепь грм",
+          "model_version": "synthetic-v1",
+          "vehicle_id": "A105AA01"
+        },
+        {
+          "session_id": "S-1042",
+          "checked_at": "2030-01-15T10:00:00+03:00",
+          "status": "anomaly",
+          "anomaly_type": "F14",
+          "anomaly_title": "Привод ГРМ цепью (тест)",
+          "anomaly_score": 0.85,
+          "confidence": 0.85,
+          "signal_quality": "good",
+          "description": "Синтетика: цепь грм",
+          "model_version": "synthetic-v1",
+          "vehicle_id": "A105AA01"
+        }
+      ]
+    },
+    {
+      "vehicle_id": "A106AA01",
+      "garage_no": "Т-106",
+      "make": "ТестМаш",
+      "model": "ТМ-2",
+      "vehicle_type": "грузовой",
+      "engine_model": "ЯМЗ-536",
+      "fuel": "дизель",
+      "sessions": [
+        {
+          "session_id": "S-1051",
+          "checked_at": "2030-01-15T10:00:00+03:00",
+          "status": "anomaly",
+          "anomaly_type": "F12",
+          "anomaly_title": "Искровое зажигание (тест)",
+          "anomaly_score": 0.7,
+          "confidence": 0.8,
+          "signal_quality": "good",
+          "description": "Синтетика: зажигание",
+          "model_version": "synthetic-v1",
+          "vehicle_id": "A106AA01"
+        }
+      ]
+    },
+    {
+      "vehicle_id": "A107AA01",
+      "garage_no": "Т-107",
+      "make": "ТестМаш",
+      "model": "ТМ-2",
+      "vehicle_type": "грузовой",
+      "engine_model": "ЯМЗ-536",
+      "fuel": "дизель",
+      "sessions": [
+        {
+          "session_id": "S-1061",
+          "checked_at": "2030-01-15T10:00:00+03:00",
+          "status": "anomaly",
+          "anomaly_type": "F13",
+          "anomaly_title": "Бензиновое питание (тест)",
+          "anomaly_score": 0.7,
+          "confidence": 0.8,
+          "signal_quality": "good",
+          "description": "Синтетика: подача бензина",
+          "model_version": "synthetic-v1",
+          "vehicle_id": "A107AA01"
+        }
+      ]
+    },
+    {
+      "vehicle_id": "A108AA01",
+      "garage_no": "Т-108",
+      "make": "ТестАвто",
+      "model": "ТА-3",
+      "vehicle_type": "автобус",
+      "engine_model": "ЗМЗ-5234.10",
+      "fuel": "бензин",
+      "sessions": [
+        {
+          "session_id": "S-1071",
+          "checked_at": "2030-01-15T10:00:00+03:00",
+          "status": "anomaly",
+          "anomaly_type": "F08",
+          "anomaly_title": "Топливная аппаратура дизеля (тест)",
+          "anomaly_score": 0.7,
+          "confidence": 0.8,
+          "signal_quality": "good",
+          "description": "Синтетика: дизельная топливоподача",
+          "model_version": "synthetic-v1",
+          "vehicle_id": "A108AA01"
+        }
+      ]
+    },
+    {
+      "vehicle_id": "A109AA01",
+      "garage_no": "Т-109",
+      "make": "ТестАвто",
+      "model": "ТА-4",
+      "vehicle_type": "фургон",
+      "engine_model": "ЗМЗ-40904.10",
+      "fuel": "бензин",
+      "sessions": [
+        {
+          "session_id": "S-1081",
+          "checked_at": "2030-01-15T10:00:00+03:00",
+          "status": "anomaly",
+          "anomaly_type": "F05",
+          "anomaly_title": "Генератор тока (тест)",
+          "anomaly_score": 0.7,
+          "confidence": 0.49,
+          "signal_quality": "good",
+          "description": "Синтетика: генератор",
+          "model_version": "synthetic-v1",
+          "vehicle_id": "A109AA01"
+        }
+      ]
+    }
+  ]
+}

@@ -56,7 +56,7 @@ def test_c1_anomaly_explain_and_ticket():
         return {"role": "assistant", "content": "?"}
 
     agent.set_llm(ScriptedLLM(script))
-    conv = Conversation.create("M333YK47", "S-0005")
+    conv = Conversation.create("A101AA01", "S-1002")
     r1 = agent.run_turn(conv, "Получить результат диагностики")
     assert [t["name"] for t in r1["message"]["tools"]] == ["get_diagnosis", "search_manual"]
     assert r1["message"]["diagnosis"]["assessment"]["decision"] == "repair"
@@ -93,7 +93,7 @@ def test_c3_failed_recording_no_ticket():
         return {"role": "assistant", "content": "?"}
 
     agent.set_llm(ScriptedLLM(script))
-    conv = Conversation.create("P456AT178", "S-0003")
+    conv = Conversation.create("A102AA01", "S-1013")
     r1 = agent.run_turn(conv, "Получить результат диагностики")
     assert r1["message"]["diagnosis"]["assessment"]["decision"] == "failed"
     r2 = agent.run_turn(conv, "Создай заявку")
@@ -107,7 +107,7 @@ def test_llm_error_does_not_crash():
             raise RuntimeError("boom")
 
     agent.set_llm(Broken())
-    conv = Conversation.create("P456AT178", "S-0001")
+    conv = Conversation.create("A102AA01", "S-1011")
     r = agent.run_turn(conv, "Привет")
     assert "Ошибка" in r["message"]["text"]
 
@@ -123,10 +123,10 @@ def test_reopen_same_check_served_from_cache():
         return {"role": "assistant", "content": "Значимых отклонений нет."}
 
     agent.set_llm(ScriptedLLM(script))
-    c1 = Conversation.create("P456AT178", "S-0002")
+    c1 = Conversation.create("A102AA01", "S-1012")
     agent.run_turn(c1, "Получить результат диагностики")
     n_after_first = calls["n"]
-    c2 = Conversation.create("P456AT178", "S-0002")
+    c2 = Conversation.create("A102AA01", "S-1012")
     r = agent.run_turn(c2, "Получить результат диагностики")
     assert calls["n"] == n_after_first and r["message"].get("cached") and r["tokens_in"] == 0
     assert Conversation.load(c2.id).assessment["decision"] == "normal"
@@ -143,7 +143,7 @@ def test_warmup_fills_answer_cache(monkeypatch):
 
     agent.set_llm(ScriptedLLM(script))
     monkeypatch.setattr(w, "warm_model", lambda: {"skipped": True})
-    monkeypatch.setattr(w, "DEMO_CHECKS", [("P456AT178", "S-0001")])
+    monkeypatch.setattr(w, "DEMO_CHECKS", [("A102AA01", "S-1011")])
     first = w.warmup()
     second = w.warmup()
     assert not first["checks"][0].get("cached") and second["checks"][0]["cached"] is True

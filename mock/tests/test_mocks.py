@@ -8,13 +8,18 @@ from fastapi.testclient import TestClient
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 
+# данные заглушек в репозиторий не входят: путь из MOCK_DATA_PATH (как у самих заглушек) или mock/data/vehicles.json
+DATA_PATH = os.environ.get("MOCK_DATA_PATH", os.path.join(ROOT, "data", "vehicles.json"))
+if not os.path.exists(DATA_PATH):
+    pytest.skip(f"нет данных заглушек: {DATA_PATH} (материалы задачи — в приватном ai_mech, см. README)", allow_module_level=True)
+
 from mock_ml.app import app as ml_app  # noqa: E402
 from mock_toir.app import app as toir_app  # noqa: E402
 
 FIELDS = ["vehicle_id", "session_id", "status", "anomaly_type", "anomaly_title", "anomaly_score",
           "confidence", "signal_quality", "description", "model_version"]
 
-with open(os.path.join(ROOT, "data", "vehicles.json"), encoding="utf-8") as f:
+with open(DATA_PATH, encoding="utf-8") as f:
     DATA = json.load(f)
 ALL = [(v["vehicle_id"], s) for v in DATA["vehicles"] for s in v["sessions"]]
 

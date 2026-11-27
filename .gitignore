@@ -31,3 +31,11 @@ frontend/dist/
 .DS_Store
 .idea/
 .vscode/
+
+# Материалы задачи организаторов (письмо 28.11): данные заглушек, ответы диагностики, карточки машин, ТЗ и описания
+# в публичный репозиторий не кладём — они в приватном ai_mech (папка materials) или по ссылке (MATERIALS_URL)
+mock/data/
+mock/openapi_*.json
+docs/*.docx
+materials/
+backend/app/VERSION

@@ -65,8 +65,11 @@ class Settings:
 
     # Пути
     manuals_dir: Path = _path("MANUALS_DIR", ROOT / "manuals")
-    vehicles_path: Path = _path("VEHICLES_PATH", ROOT / "mock" / "data" / "vehicles.json")
-    fault_types_path: Path = _path("FAULT_TYPES_PATH", ROOT / "mock" / "data" / "fault_types.json")
+    # материалы задачи (данные заглушек: vehicles.json, fault_types.json) в репозиторий не входят — лежат в приватном
+    # репозитории ai_mech (папка materials) или скачиваются по ссылке; папка задаётся MATERIALS_DIR
+    materials_dir: Path = _path("MATERIALS_DIR", ROOT / "mock" / "data")
+    vehicles_path: Path = _path("VEHICLES_PATH", materials_dir / "vehicles.json")
+    fault_types_path: Path = _path("FAULT_TYPES_PATH", materials_dir / "fault_types.json")
     index_dir: Path = _path("INDEX_DIR", ROOT / "data" / "index")
     db_path: Path = _path("DB_PATH", ROOT / "data" / "mechanic.sqlite3")
     log_path: Path = _path("AGENT_LOG_PATH", ROOT / "logs" / "agent.jsonl")

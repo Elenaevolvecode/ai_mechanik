@@ -10,8 +10,10 @@ services:
       TOIR_URL: http://mock-toir:8002
       MANUALS_DIR: /manuals
       INDEX_DIR: /app/data/index
+      MATERIALS_DIR: /materials
     volumes:
       - ${MANUALS_HOST_DIR:-../../ai_mech}:/manuals:ro   # PDF из приватного репозитория, не из образа
+      - ${MATERIALS_HOST_DIR:-../../ai_mech/materials}:/materials:ro   # данные заглушек (vehicles.json, fault_types.json)
       - ../data:/app/data                               # индекс и SQLite
       - ../logs:/app/logs                               # журнал шагов агента
     depends_on: [mock-ml, mock-toir]
@@ -20,11 +22,19 @@ services:
     image: ai-mechanik
     restart: unless-stopped
     command: ["uvicorn", "mock_ml.app:app", "--app-dir", "mock", "--host", "0.0.0.0", "--port", "8001"]
+    environment:
+      MOCK_DATA_PATH: /materials/vehicles.json
+    volumes:
+      - ${MATERIALS_HOST_DIR:-../../ai_mech/materials}:/materials:ro
 
   mock-toir:
     image: ai-mechanik
     restart: unless-stopped
     command: ["uvicorn", "mock_toir.app:app", "--app-dir", "mock", "--host", "0.0.0.0", "--port", "8002"]
+    environment:
+      MOCK_DATA_PATH: /materials/vehicles.json
+    volumes:
+      - ${MATERIALS_HOST_DIR:-../../ai_mech/materials}:/materials:ro
 
   caddy:
     image: caddy:2
