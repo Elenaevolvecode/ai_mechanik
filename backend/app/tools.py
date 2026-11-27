@@ -274,7 +274,31 @@ def search_manual(conv: Conversation, queries: list | None = None, query: str | 
                                        "формулировку как факт — ни до, ни после цитат. Затем строкой для механика: «Уточните "
                                        "у специалиста или производителя для вашей модификации двигателя.» Безопасный вариант — "
                                        "только отдельной строкой «Рекомендация: …» (это совет, не цитата руководства).")}
-               if (contr := find_contradictions([(r["manual"], r["pdf_page"]) for r in results])) else {})}
+               if (contr := find_contradictions([(r["manual"], r["pdf_page"]) for r in results])) else {}),
+            **_resolution_hints([(r["manual"], r["pdf_page"]) for r in results])}
+
+
+def _resolution_hints(pages: list[tuple[str, int]]) -> dict:
+    """Перекрёстные ссылки и перевод единиц: снимают кажущиеся противоречия до того, как модель их объявит."""
+    from .crossref import cross_refs, unit_checks
+    out = {}
+    refs = [{"note": f"{x['manual']}, стр. {x['page']} отсылает к разделу «{x['refers_to']}» — это {x['section']}; "
+                     f"найденные стр. {', '.join(map(str, x['pages_in_section']))} входят в этот раздел. При расхождении "
+                     f"правило — по странице раздела, на который ссылаются.",
+             "answer_format": (f"Начни с «По руководству:» и правила со стр. {x['pages_in_section'][0]} (цитата со ссылкой), затем "
+                               f"строка «Почему так: стр. {x['page']} сама отсылает к разделу «{x['refers_to']}», куда входит "
+                               f"стр. {x['pages_in_section'][0]}» (+ про единицы, если есть unit_checks) и цитата стр. {x['page']} "
+                               "со ссылкой. Слово «противоречие» не используй.")}
+            for x in cross_refs(pages)]
+    units = unit_checks(pages)
+    if refs:
+        out["cross_references"] = refs
+    if units:
+        out["unit_checks"] = units
+    if refs or units:
+        out["resolution_note"] = ("Если вопрос про эти места: расхождение между этими страницами снимается (ссылка на раздел и/или перевод единиц) — "
+                                  "не пиши «противоречие», ответь по выведенному правилу со ссылками на обе страницы и пояснением.")
+    return out
 
 
 def _normalize_manual(name: str) -> str | None:

@@ -276,3 +276,37 @@ def test_button_names_are_not_quotes():
     from app.agent import check_quotes
     c = _conv("M333YK47", "S-0005")
     assert check_quotes(c, "Нажмите «Всё равно создать заявку» или «Подтвердить и отправить».") == []
+
+
+def test_card_guards_parts_and_hypothesis():
+    from app.agent import fix_hypothesis_quotes, keep_sourced_parts
+    r = "**Чем грозит**\nГипотеза: износ приведёт к «разносу» двигателя.\n\n**Запчасти**\nУплотнительные шайбы, пружины.\n\n**Ограничения**\nТекст."
+    out = keep_sourced_parts(fix_hypothesis_quotes(r))
+    assert "«" not in out and "разносу" in out
+    assert "**Запчасти**\n—" in out and "шайбы" not in out and "**Ограничения**\nТекст." in out
+    r2 = "**Запчасти**\nУплотнительная шайба распылителя [236.01.01 РК, стр. 255](page:yamz236_rk/255)\nПружины\n**Ограничения**\nx"
+    out2 = keep_sourced_parts(r2)
+    assert "шайба распылителя" in out2 and "Пружины" not in out2
+
+
+def test_crossref_resolves_main_bearings():
+    """ЯМЗ-236 РК: стр. 41 отсылает к разделу «Сборка двигателя», куда входит стр. 248; Н·м совпадают."""
+    import pytest
+    from app import crossref
+    from app.manuals import BY_ID, manual_path
+    if not manual_path(BY_ID["yamz236_rk"]).exists():
+        pytest.skip("нет PDF")
+    m = BY_ID["yamz236_rk"].designation
+    refs = crossref.cross_refs([(m, 41), (m, 248)])
+    assert refs and refs[0]["page"] == 41 and refs[0]["pages_in_section"] == [248]
+    units = crossref.unit_checks([(m, 41), (m, 248)])
+    assert units and "стр. 248" in units[0]["note"] and "42,9–47,0" in units[0]["note"]
+
+
+def test_general_knowledge_without_numbers():
+    from app.agent import strip_general_numbers
+    r = ("Про стакан нет.\nНе из руководства: обычно момент около 100–120 Н·м. Гайку стакана подтягивают при подтекании "
+         "охлаждающей жидкости в масло.\nКонец.")
+    out = strip_general_numbers(r)
+    assert "100" not in out and "подтекании" in out and "Конец." in out
+    assert strip_general_numbers("Не из руководства: 100 Н·м.\nx") == "x"

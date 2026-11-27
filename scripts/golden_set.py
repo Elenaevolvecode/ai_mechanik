@@ -22,8 +22,15 @@ GOLDEN = [
     ("236-угол", "M333YK47", "S-0005", "Какой установочный угол опережения впрыска топлива?",
      [("yamz236_rk", [13])], ["15"], False),
     ("236-коренные", "M333YK47", "S-0005", "Какой момент затяжки болтов крышек коренных подшипников?",
-     [("yamz236_rk", [41, 248])], ["421"], None),  # РК стр. 41 «в два приёма, 43–47 кгс·м» и стр. 248 «не менее чем
-     # в три приёма, 42–46 кгс·м» — реальное расхождение в руководстве: указать его можно, но не обязательно
+     [("yamz236_rk", [248]), ("yamz236_rk", [41])], ["421", "три"], False),
+     # РК стр. 41 (п. 2.8, общие требования) «в соответствии с моментом, указанном в разделе Сборка двигателя: 421-461 Н*м
+     # (43-47 кгс*м) в два приема»; стр. 248 (п. 5.2.9 раздела 5 «Сборка двигателя») «не менее, чем в три приема, 421-461 Нм
+     # (42-46 кгс·м)». Стр. 41 сама отсылает к разделу стр. 248, Н·м совпадают, 42–46 кгс·м — неточный перевод
+     # (421–461 Н·м = 42,9–47,0 кгс·м) → не противоречие: 421–461 Н·м, не менее чем в три приёма, ссылки на обе страницы.
+    ("236-стакан", "M333YK47", "S-0005", "Какой момент затяжки гайки крепления стакана форсунки?",
+     [("yamz236_rk", [276, 76, 255]), ], [], False, {"no_answer": "стакан", "neighbor": ["скоб", "подтянуть", "стр. 54"]}),
+     # момента для гайки стакана нет ни в РЭ, ни в РК ЯМЗ-236 (сверено по PDF): РЭ стр. 54 — «Подтянуть гайку крепления
+     # стакана форсунки» без цифры, РК стр. 76 — герметичность уплотнения стакана, РК стр. 255 — 50–62 Н·м для СКОБ форсунок
     ("236-зазоры", "M333YK47", "S-0005", "Когда регулировать тепловые зазоры клапанов?",
      [("yamz236_re", [31]), ("yamz236_rk", [269, 276])], ["15"], True),
     ("536-аварийное-масло", "O727CA198", "S-0048", "При каком давлении масла включается сигнал аварийного давления?",
@@ -47,7 +54,7 @@ def _norm(s: str) -> str:
 
 def check_search(item, conv_factory, search) -> list[str]:
     """Пустой список — пункт прошёл. Ищет как модель: один запрос словами вопроса."""
-    name, vid, sid, question, pages, values, _ = item
+    name, vid, sid, question, pages, values = item[:6]
     conv = conv_factory(vid, sid)
     res = search(conv, [question])
     from app.manuals import BY_DESIGNATION
@@ -59,7 +66,7 @@ def check_search(item, conv_factory, search) -> list[str]:
             problems.append(f"нет {mid} стр. {'/'.join(map(str, pgs))} (найдено: {sorted(got)})")
             continue
         text = _norm(got[(mid, hit[0])])
-        miss = [v for v in values if _norm(v) not in text] if mid == pages[0][0] else []
+        miss = [v for v in values if _norm(v) not in text] if (mid, pgs) == pages[0] else []
         if miss:
             problems.append(f"{mid} стр. {hit[0]} в выдаче, но во фрагменте нет {miss}")
     return problems
@@ -75,7 +82,8 @@ def main():
     items = [g for g in GOLDEN if not args.only or g[0] in args.only]
     ok = 0
     for item in items:
-        name, vid, sid, question, pages, values, contradiction = item
+        name, vid, sid, question, pages, values, contradiction = item[:7]
+        extra = item[7] if len(item) > 7 else {}
         if not args.agent:
             problems = check_search(item, Conversation.create, tools.search_manual)
         else:
@@ -86,12 +94,23 @@ def main():
             msg = r["message"]
             text = msg.get("text_ru") or msg["text"]
             cited = {(m, int(p)) for m, p in re.findall(r"\(page:([\w-]+)/(\d+)\)", text)}
-            problems = [f"нет ссылки на {mid} стр. {'/'.join(map(str, pgs))}" for mid, pgs in pages
-                        if not any((mid, p) in cited for p in pgs)]
+            problems = [] if extra.get("no_answer") else \
+                [f"нет ссылки на {mid} стр. {'/'.join(map(str, pgs))}" for mid, pgs in pages
+                 if not any((mid, p) in cited for p in pgs)]
+            if extra.get("no_answer"):
+                low = text.lower()
+                if not re.search(rf"{extra['no_answer']}\w*[^.]{{0,80}}\bнет\b|\bнет\b[^.]{{0,80}}{extra['no_answer']}|ответа нет", low):
+                    problems.append(f"не сказано прямо, что про «{extra['no_answer']}» в руководстве нет")
+                if not any(n in low for n in extra["neighbor"]):
+                    problems.append("не указано ближайшее (соседняя деталь или раздел)")
+                if "50" in low and "скоб" not in low:
+                    problems.append("норматив скобы подан как ответ про стакан")
             problems += [f"в ответе нет «{v}»" for v in values if _norm(v) not in _norm(text)]
+            if any(re.search(r"\d", ln) for ln in text.splitlines() if "не из руководства" in ln.lower()):
+                problems.append("цифры в строке «Не из руководства»")
             if contradiction and "противоречие" not in text.lower():
                 problems.append("не названо противоречие")
-            if contradiction is not True and ("этого нет" in text or "ответа нет" in text):
+            if contradiction is not True and not extra.get("no_answer") and ("этого нет" in text or "ответа нет" in text):
                 problems.append("ответил «нет», хотя ответ есть")
             if contradiction is False and "противоречие" in text.lower():
                 problems.append("ложное противоречие (разные детали или формулировки)")
