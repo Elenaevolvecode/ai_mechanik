@@ -279,13 +279,19 @@ def step_result(conversation_id: str, idx: int, req: StepResultRequest, x_mechan
                 item["text_ru"] = item["text_ru"].rstrip() + "\n\n" + tail
             conv.save()
             turn["message"] = item
+        conv = Conversation.load(conv.id)
+        if conv.ui and conv.ui[-1].get("role") == "assistant":   # кнопка заявки — только в итоге осмотра
+            item = conv.ui[-1]
+            item["step_result"] = True
+            item["offer_ticket"] = repair_summary(conv)["ticket_offer"]
+            conv.save()
+            turn["message"] = item
     conv = Conversation.load(conv.id)
     return {"steps": conversation_steps(conv), "summary": repair_summary(conv), "user_text": shown, **turn}
 
 
 def _scripted_turn(conv: Conversation, shown: str, note: str, mechanic: str | None) -> dict:
     """Ответ без модели после «в норме»: записано → следующий шаг (или итог осмотра: всё в норме → дефектовка)."""
-    from .agent import ticket_offer_allowed
     st_text = shown.replace("📋 ", "")
     summ = repair_summary(conv)
     if summ["complete"]:
@@ -293,9 +299,9 @@ def _scripted_turn(conv: Conversation, shown: str, note: str, mechanic: str | No
     else:
         text = (f"✅ Записано в журнал: {st_text}. Отклонение по диагностике остаётся — проверяем дальше по руководству.\n\n"
                 + next_step_text(conv))
-    item = {"role": "assistant", "text": text, "tools": [], "scripted": True}
-    if summ["complete"] and not summ["fails"] and not summ["tickets"] and ticket_offer_allowed(conv):
-        item["offer_ticket"] = True        # все шаги в норме → заявка на дефектовку узла по кнопке механика
+    item = {"role": "assistant", "text": text, "tools": [], "scripted": True, "step_result": True}
+    if summ["ticket_offer"]:
+        item["offer_ticket"] = True        # итог осмотра: заявка по шагам «не в норме» или на дефектовку узла
     conv.ui += [{"role": "user", "text": shown, "mechanic": mechanic, "ts": db.now()}, item]
     conv.messages += [{"role": "user", "content": shown + "\n" + note}, {"role": "assistant", "content": text}]
     conv.save()

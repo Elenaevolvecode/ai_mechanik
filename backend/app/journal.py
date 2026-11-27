@@ -117,7 +117,12 @@ def repair_summary(conv) -> dict:
         parts.append(f"Следующий шаг: {nxt['idx'] + 1}. {short_title(nxt['title'])}")
     elif complete:
         parts.append("Осмотр завершён, ждёт повторной диагностики")
-    return {"total": len(steps), "checked": len(checked), "fails": [{"idx": s["idx"], "title": short_title(s["title"])} for s in fails],
+    from .agent import ticket_offer_allowed
+    try:
+        offer = complete and not tickets and ticket_offer_allowed(conv)
+    except Exception:
+        offer = False
+    return {"ticket_offer": offer, "total": len(steps), "checked": len(checked), "fails": [{"idx": s["idx"], "title": short_title(s["title"])} for s in fails],
             "tickets": tickets, "next": ({"idx": nxt["idx"], "title": short_title(nxt["title"])} if nxt else None),
             "complete": complete, "status": "Осмотр завершён, ждёт повторной диагностики" if complete else
             ("Идёт осмотр" if checked else "Осмотр не начат"), "text": " · ".join(parts)}
@@ -147,7 +152,7 @@ def final_text(conv, summ: dict | None = None) -> str:
     if summ["fails"]:
         found = "; ".join(f"шаг {f['idx'] + 1} «{f['title']}»" for f in summ["fails"])
         tick = (f"Оформлены заявки: {', '.join(summ['tickets'])}." if summ["tickets"] else
-                "Заявка ещё не оформлена — нажмите «Создать заявку».")
+                "Заявка ещё не оформлена — нажмите «Создать заявку» ниже.")
         head = f"🏁 **Осмотр завершён.** Не в норме: {found}. {tick}"
     else:
         head = (f"🏁 **Осмотр завершён:** все {summ['total']} шагов в норме, а отклонение по диагностике остаётся. "
@@ -173,8 +178,9 @@ def result_turn_text(conv, idx: int, procedure: list | None = None) -> tuple[str
     if st["result"] == "fail":
         note = (f"[Результат осмотра записан в журнал ремонта. Шаг «{st['text'][:300]}» НЕ В НОРМЕ{comment}. Коротко: что это "
                 f"значит для узла, какая работа нужна по руководству (только цифры и работы из найденных страниц), источник — "
-                f"{cites}. В конце одной строкой предложи: «Оформить заявку на <работа>? Нажмите «Создать заявку» или напишите "
-                f"«Создай заявку»». Сам create_ticket не вызывай. Про другие шаги не пиши — следующий шаг покажет система.]")
+                f"{cites}. В конце одной строкой: «Нужна заявка на <работа> — кнопка «Создать заявку» появится в итоге осмотра; "
+                f"оформить сразу — напишите «Создай заявку»». Сам create_ticket не вызывай. Про другие шаги не пиши — "
+                f"следующий шаг покажет система.]")
     elif st["result"] == "ok":
         if rest:
             note = (f"[Результат осмотра записан в журнал ремонта. Шаг «{st['text'][:300]}» В НОРМЕ{comment}. Отклонение по "

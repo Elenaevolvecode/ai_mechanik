@@ -288,3 +288,5 @@ details.where[open] > summary h4::after { content: ' ▾'; }
 .step.locked .step-check { border-style: solid; color: var(--muted); cursor: not-allowed; }
 .steps-fab { align-self: center; padding: 8px 16px; border-radius: 20px; border: 2px solid var(--accent); background: var(--card);
   color: var(--accent); font-weight: 800; font-size: 15px; box-shadow: 0 2px 8px rgba(0,0,0,.15); }
+.back-steps { margin-top: 8px; padding: 8px 14px; border-radius: 18px; border: 1px solid var(--accent); background: var(--card);
+  color: var(--accent); font-weight: 700; }

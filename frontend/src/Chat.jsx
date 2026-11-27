@@ -164,20 +164,22 @@ export default function Chat({ conv, config, lang }) {
                 </div>
                 {m.diagnosis && i === lastDiagIdx && (
                   <StepsPanel convId={conv.conversation_id} refreshKey={`${i}-${stepsKey}`} lang={lang} busy={busy}
-                    panelRef={stepsRef} onSummary={setRepair}
+                    panelRef={stepsRef} onSummary={setRepair} onCreateTicket={() => send('Создай заявку')}
                     onLoaded={(n) => { if (n && conv.resumed && !resumedScrolled.current) { resumedScrolled.current = true; scrollToSteps() } }}
                     onTurnStart={(t) => { setMessages((ms) => [...ms, { role: 'user', text: t }]); setBusy(true) }}
                     onTurn={(r) => {
                       setBusy(false)
-                      skipAutoScroll.current = true
                       setMessages((ms) => [...ms, r.error ? { role: 'assistant', text: `⚠️ ${r.error}` } : r.message])
-                      scrollToSteps()   // после отметки — обратно к «Ходу ремонта»
+                      // остаёмся на ответе агента; вернуться к «Ходу ремонта» — кнопкой под ответом или внизу
                     }} />
                 )}
                 {m.contradiction && (
                   m.support_request
                     ? <div className="support-done">📨 Запрос в техподдержку <b>{m.support_request.number}</b> создан</div>
                     : <button className="support-btn" disabled={busy} onClick={() => support(i)}>📨 Запрос в техподдержку</button>
+                )}
+                {m.step_result && (
+                  <button className="back-steps" onClick={scrollToSteps}>📒 К ходу ремонта{repair && repair.total ? ` (${repair.checked}/${repair.total})` : ''}</button>
                 )}
                 {m.offer_ticket && i === messages.length - 1 && !busy && (
                   <button className="ticket-btn" onClick={() => send('Создай заявку')}>📝 Создать заявку</button>

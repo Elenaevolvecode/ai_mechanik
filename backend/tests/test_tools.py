@@ -761,3 +761,20 @@ def test_novice_steps_in_order_expert_any(monkeypatch):
     assert r.status_code == 409 and "шаг 1" in r.json()["detail"]
     assert cl.post(f"/api/conversations/{c.id}/steps/0/result", json={"result": "ok"}, headers={"X-Mechanic": quote("Новиков")}).status_code == 200
     assert cl.post(f"/api/conversations/{c.id}/steps/2/result", json={"result": "ok"}, headers={"X-Mechanic": quote("Опытов")}).status_code == 200
+
+
+def test_ticket_button_only_at_end_of_inspection(monkeypatch):
+    from fastapi.testclient import TestClient
+    from app import main
+    c = _three_step_conv()
+    def fake_turn(conv, text, lang=None, voice=False, mechanic=None, level=None, agent_note=None):
+        item = {"role": "assistant", "text": "Угол сбит. Нужна заявка на регулировку.", "tools": [], "offer_ticket": True}
+        conv.ui += [{"role": "user", "text": text}, item]; conv.save()
+        return {"turn_id": "T", "message": item, "tokens_in": 0, "tokens_out": 0}
+    monkeypatch.setattr(main, "run_turn", fake_turn)
+    cl = TestClient(main.app)
+    r = cl.post(f"/api/conversations/{c.id}/steps/1/result", json={"result": "fail"}).json()
+    assert not r["message"]["offer_ticket"] and r["message"]["step_result"] and not r["summary"]["ticket_offer"]
+    cl.post(f"/api/conversations/{c.id}/steps/0/result", json={"result": "ok"})
+    r = cl.post(f"/api/conversations/{c.id}/steps/2/result", json={"result": "ok"}).json()
+    assert r["message"]["offer_ticket"] and r["summary"]["ticket_offer"] and "Осмотр завершён." in r["message"]["text"]

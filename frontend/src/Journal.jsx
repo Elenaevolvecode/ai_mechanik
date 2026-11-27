@@ -49,7 +49,7 @@ const shortTitle = (t) => (t || '').replace(/\*+|__/g, '').replace(/«[^»]*»/g
   .split(':')[0].split(';')[0].replace(/\s{2,}/g, ' ').replace(/^[\s.,;—-]+|[\s.,;—-]+$/g, '').slice(0, 120) || (t || '').slice(0, 80)
 
 // Сводка ремонта: что проверено, что не в норме, заявки, следующий шаг или «осмотр завершён»
-export function RepairSummary({ s }) {
+export function RepairSummary({ s, onCreateTicket, busy }) {
   return (
     <div className={'repair-summary' + (s.complete ? ' done' : '')}>
       <div><b>Проверено {s.checked} из {s.total}</b>
@@ -57,6 +57,10 @@ export function RepairSummary({ s }) {
         {!s.fails.length && s.tickets.length > 0 && <> · заявка {s.tickets.join(', ')}</>}</div>
       {s.next && <div>➡️ <b>Следующий шаг:</b> {s.next.idx + 1}. {s.next.title}</div>}
       {s.complete && <div>🏁 <b>Осмотр завершён, ждёт повторной диагностики</b> — после ремонта сделайте повторную запись.</div>}
+      {s.ticket_offer && onCreateTicket && (
+        <button className="ticket-btn" disabled={busy} onClick={onCreateTicket}>
+          📝 Создать заявку{s.fails.length ? ` (не в норме: ${s.fails.map((f) => 'шаг ' + (f.idx + 1)).join(', ')})` : ' на дефектовку узла'}</button>
+      )}
     </div>
   )
 }
@@ -65,7 +69,7 @@ const RES = { ok: { icon: '✅', title: 'В норме' }, fail: { icon: '❌', 
 
 // Ход ремонта: каждый шаг — заголовок и подпункты; результат осмотра «В норме» / «Не в норме» + комментарий (можно голосом).
 // Результат сохраняется в журнал и сразу уходит агенту: «не в норме» → предложит заявку по этому шагу, «в норме» → следующая причина.
-export function StepsPanel({ convId, refreshKey, lang, busy, onTurnStart, onTurn, panelRef, onSummary, onLoaded }) {
+export function StepsPanel({ convId, refreshKey, lang, busy, onTurnStart, onTurn, panelRef, onSummary, onLoaded, onCreateTicket }) {
   const level = getMechanic()?.level === 'novice' ? 'novice' : 'expert'   // новичок — строго по порядку
   const [steps, setSteps] = useState([])
   const [open, setOpen] = useState({})
@@ -115,7 +119,7 @@ export function StepsPanel({ convId, refreshKey, lang, busy, onTurnStart, onTurn
       <h4>📒 Ход ремонта</h4>
       <div className="muted small">{level === 'novice' ? 'Режим «Новичок»: шаги по порядку — следующий откроется после отметки предыдущего.'
         : 'Режим «Опытный»: можно в любом порядке, следующий по порядку шаг подсвечен.'}</div>
-      {summary && <RepairSummary s={summary} />}
+      {summary && <RepairSummary s={summary} onCreateTicket={onCreateTicket} busy={busy} />}
       {steps.map((s) => {
         const long = (s.title + s.items.join(' ')).length > 160
         return (
