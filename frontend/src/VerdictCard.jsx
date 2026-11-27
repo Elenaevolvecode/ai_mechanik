@@ -51,6 +51,7 @@ export default function VerdictCard({ card, diagnosis, links, onOpenPage, onAck,
       </div>
 
       <div className="verdict-body">
+        {d.security_warning && <div className="security-warn" role="alert">🛡️ {d.security_warning}</div>}
         {card?.translation && (
           <section className="vblock translation"><h4>🌐 Перевод</h4>{md(card.translation)}</section>
         )}

@@ -244,3 +244,4 @@ button { font: inherit; cursor: pointer; }
 .step { display: flex; gap: 10px; align-items: flex-start; font-size: 16px; }
 .step input { width: 24px; height: 24px; flex: 0 0 auto; }
 .step.done > span { text-decoration: line-through; text-decoration-color: var(--muted); }
+.security-warn { padding: 10px 12px; border-radius: 10px; background: var(--warn); border: 2px solid var(--warn-b); font-weight: 700; margin-bottom: 8px; }
