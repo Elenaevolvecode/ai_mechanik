@@ -17,6 +17,7 @@ from .config import settings
 from .policy import URGENCY_MEANING
 from .fleet_status import fleet_summary
 from .history import vehicle_history
+from .journal import conversation_steps, set_step, vehicle_journal
 from .manuals import BY_ID, MANUALS, manual_path, manuals_for_engine
 from .tools import Conversation, ToolError, cancel_draft, create_support_request, submit_draft
 
@@ -206,6 +207,34 @@ def set_level(req: LevelRequest, x_mechanic: str | None = Header(default=None)):
     return _mechanic_row(name)
 
 
+@app.get("/api/vehicles/{vehicle_id}/journal")
+def journal(vehicle_id: str):
+    """Журнал ремонта: прошлые диалоги, выполненные шаги, заявки и запросы в техподдержку — кто и когда."""
+    if not fleet.get_vehicle(vehicle_id):
+        raise HTTPException(404, "Машина не найдена")
+    return vehicle_journal(vehicle_id)
+
+
+@app.get("/api/conversations/{conversation_id}/steps")
+def steps(conversation_id: str):
+    return conversation_steps(_conv(conversation_id))
+
+
+class StepRequest(BaseModel):
+    done: bool = True
+
+
+@app.post("/api/conversations/{conversation_id}/steps/{idx}")
+def mark_step(conversation_id: str, idx: int, req: StepRequest, x_mechanic: str | None = Header(default=None)):
+    conv = _conv(conversation_id)
+    try:
+        out = set_step(conv, idx, req.done, _mechanic_name(x_mechanic))
+    except KeyError as e:
+        raise HTTPException(404, str(e))
+    log_step(conv.id, None, "repair_step", str(idx), done=req.done, mechanic=_mechanic_name(x_mechanic))
+    return out
+
+
 class SupportRequest(BaseModel):
     message_index: int | None = None
 
@@ -249,9 +278,9 @@ class ConfirmRequest(BaseModel):
 
 
 @app.post("/api/drafts/{draft_id}/confirm")
-def confirm_draft(draft_id: str, req: ConfirmRequest | None = None):
+def confirm_draft(draft_id: str, req: ConfirmRequest | None = None, x_mechanic: str | None = Header(default=None)):
     try:
-        return submit_draft(draft_id, (req.urgency if req else None))
+        return submit_draft(draft_id, (req.urgency if req else None), _mechanic_name(x_mechanic))
     except ToolError as e:
         raise HTTPException(409, str(e))
     except services.ServiceError as e:

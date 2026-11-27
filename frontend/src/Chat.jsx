@@ -7,6 +7,7 @@ import RefusalCard from './RefusalCard.jsx'
 import { useBack } from './backStack.js'
 import { canListen, canSpeak, listen, speak, stopSpeaking } from './voice.js'
 import DraftCard from './DraftCard.jsx'
+import { StepsPanel } from './Journal.jsx'
 
 const QUICK = ['Можно ли своим ходом перегнать машину на базу?', 'Почему это опасно?', 'Создать заявку']
 
@@ -125,6 +126,7 @@ export default function Chat({ conv, config, lang }) {
     },
   }
 
+  const lastDiagIdx = messages.map((m) => Boolean(m.diagnosis)).lastIndexOf(true)
   const decision = diagnosis?.assessment?.decision
   const quick = decision === 'repair' ? QUICK : QUICK.slice(0, 2)
 
@@ -152,6 +154,7 @@ export default function Chat({ conv, config, lang }) {
                     <button onClick={() => setShowRu({ ...showRu, [i]: !showRu[i] })}>{showRu[i] ? '🌐 Перевод' : '🇷🇺 Оригинал по-русски'}</button>
                   )}
                 </div>
+                {m.diagnosis && i === lastDiagIdx && <StepsPanel convId={conv.conversation_id} refreshKey={i} />}
                 {m.contradiction && (
                   m.support_request
                     ? <div className="support-done">📨 Запрос в техподдержку <b>{m.support_request.number}</b> создан</div>

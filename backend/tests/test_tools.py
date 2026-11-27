@@ -364,3 +364,26 @@ def test_level_changes_prompt_not_rules():
     assert LEVEL_HINTS["novice"] in nov and LEVEL_HINTS["expert"] in exp and "НОВИЧОК" not in base
     assert k_nov != _cache_key(c)  # кэш ответа раздельный по режиму
     assert len(system_messages(c)) == 1
+
+
+def test_repair_journal_handover():
+    """Ремонт передаётся между сменами: шаги с отметкой кто/когда, заявка с механиком, агенту — что уже сделано."""
+    from app import journal
+    from app.agent import system_messages
+    c = _conv("M333YK47", "S-0005")
+    c.ui += [{"role": "user", "text": "Получить результат диагностики", "mechanic": "Иванов", "ts": tools.db.now()},
+             {"role": "assistant", "diagnosis": {"result": {}, "assessment": {}}, "card": {"sections": {"todo":
+              "1. Проверить давление начала впрыскивания: «22,6+0,8 МПа» [236-3902150-Б РЭ, стр. 37](page:yamz236_re/37)\n"
+              "2. Проверить угол опережения впрыска"}}, "text": "..."}]
+    c.save()
+    steps = journal.conversation_steps(c)
+    assert [s["done"] for s in steps] == [False, False] and "стр. 37" in steps[0]["text"]
+    journal.set_step(c, 0, True, "Иванов")
+    assert "Иванов" in system_messages(c)[0]["content"] and "22,6" in system_messages(c)[0]["content"]
+    draft_id, _ = _ready_draft()
+    tools.submit_draft(draft_id, mechanic="Петров")
+    j = journal.vehicle_journal("M333YK47")
+    conv = next(x for x in j["conversations"] if x["conversation_id"] == c.id)
+    assert conv["steps_done"] == 1 and conv["steps_total"] == 2 and conv["mechanics"] == ["Иванов"]
+    kinds = {(e["kind"], e["who"]) for e in j["events"]}
+    assert ("step", "Иванов") in kinds and ("ticket", "Петров") in kinds

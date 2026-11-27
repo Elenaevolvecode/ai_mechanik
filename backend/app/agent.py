@@ -9,6 +9,7 @@ from .agent_log import log_step
 from .card import build_card
 from .config import settings
 from .manuals import manuals_for_engine
+from .journal import steps_summary_for_prompt
 from .tools import TOOL_SCHEMAS, Conversation, needs_translation, run_tool
 
 # Статичная часть — одинакова для всех диалогов и стоит первой (кэш промпта у модели).
@@ -161,7 +162,7 @@ def system_messages(conv: Conversation) -> list[dict]:
         vehicle_id=v["vehicle_id"], make=v["make"], model=v.get("model") or "", vehicle_type=v["vehicle_type"],
         engine_model=v["engine_model"], fuel=v["fuel"], session_id=conv.session_id,
         manuals="; ".join(m.designation for m in manuals_for_engine(v["engine_model"])),
-        level=LEVEL_HINTS.get(conv.level or "", ""))}]
+        level=LEVEL_HINTS.get(conv.level or "", "") + steps_summary_for_prompt(conv))}]
 
 
 _FIRST_TURN = re.compile(r"^\s*получить результат диагностики\s*$", re.IGNORECASE)
@@ -176,7 +177,7 @@ def _cache_key(conv: Conversation) -> str:
 
 def _cacheable(conv: Conversation, user_text: str) -> bool:
     return settings.answer_cache and not conv.messages and bool(_FIRST_TURN.match(user_text)) and \
-        (not conv.lang or conv.lang == "ru")
+        (not conv.lang or conv.lang == "ru") and not steps_summary_for_prompt(conv)  # по журналу уже есть сделанное
 
 
 def _from_cache(conv: Conversation, turn_id: str, user_text: str) -> dict | None:

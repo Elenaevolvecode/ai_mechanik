@@ -502,7 +502,7 @@ def get_vehicle_history(conv: Conversation) -> dict:
 URGENCY_LEVELS = ("low", "medium", "high")
 
 
-def submit_draft(draft_id: str, urgency: str | None = None) -> dict:
+def submit_draft(draft_id: str, urgency: str | None = None, mechanic: str | None = None) -> dict:
     """Отправка подтверждённого механиком черновика в ТОиР (повторная проверка перед отправкой).
     urgency — приоритет, выбранный механиком (окончательный выбор за ним); по умолчанию — предложенный агентом.
     Двойное нажатие «Подтвердить» не создаёт вторую заявку: черновик атомарно переводится в статус «sending»."""
@@ -538,11 +538,12 @@ def submit_draft(draft_id: str, urgency: str | None = None) -> dict:
     # заглушка ТОиР нумерует заново после перезапуска: номер может совпасть с уже записанным у нас
     reused = db.query("SELECT created_at, vehicle_id FROM tickets WHERE ticket_id = ? AND draft_id != ?", (ticket_id, draft_id))
     db.execute("UPDATE drafts SET status = 'sent', ticket_id = ? WHERE draft_id = ?", (ticket_id, draft_id))
-    record = {**payload, "urgency_proposed": proposed, "urgency_changed_by_mechanic": payload["urgency"] != proposed}
+    record = {**payload, "urgency_proposed": proposed, "urgency_changed_by_mechanic": payload["urgency"] != proposed,
+              "confirmed_by": mechanic}
     db.execute("INSERT INTO tickets(created_at, ticket_id, draft_id, conversation_id, vehicle_id, session_id, anomaly_type, "
-               "urgency, payload_json) VALUES (?,?,?,?,?,?,?,?,?)",
+               "urgency, payload_json, mechanic) VALUES (?,?,?,?,?,?,?,?,?,?)",
                (db.now(), ticket_id, draft_id, conv.id, conv.vehicle_id, conv.session_id, payload["anomaly_type"],
-                payload["urgency"], db.dumps(record)))
+                payload["urgency"], db.dumps(record), mechanic))
     ru = {"low": "низкий", "medium": "средний", "high": "высокий"}
     changed = f" Приоритет изменён механиком: {ru[proposed]} → {ru[payload['urgency']]}." if record["urgency_changed_by_mechanic"] else ""
     if reused:

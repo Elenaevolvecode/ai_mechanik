@@ -28,6 +28,9 @@ export const api = {
   cancel: (draftId) => request('POST', `/api/drafts/${draftId}/cancel`),
   support: (id, messageIndex) => request('POST', `/api/conversations/${id}/support_requests`, { message_index: messageIndex }),
   supportRequests: () => request('GET', '/api/support_requests'),
+  journal: (vehicleId) => request('GET', `/api/vehicles/${vehicleId}/journal`),
+  steps: (id) => request('GET', `/api/conversations/${id}/steps`),
+  markStep: (id, idx, done) => request('POST', `/api/conversations/${id}/steps/${idx}`, { done }),
 }
 
 export const pageUrl = (manualId, page) => `/api/manuals/${manualId}/pages/${page}.png`

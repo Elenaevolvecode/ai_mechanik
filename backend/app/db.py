@@ -100,6 +100,17 @@ CREATE TABLE IF NOT EXISTS consents (  -- журнал согласий: каж�
     policy_ack INTEGER NOT NULL,
     pd_consent INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS repair_steps (   -- журнал ремонта: шаги «Что сделать», отмеченные механиками
+    conversation_id TEXT NOT NULL,
+    idx INTEGER NOT NULL,
+    vehicle_id TEXT NOT NULL,
+    session_id TEXT,
+    text TEXT,
+    done INTEGER NOT NULL,
+    done_by TEXT,
+    done_at TEXT,
+    PRIMARY KEY (conversation_id, idx)
+);
 CREATE INDEX IF NOT EXISTS ix_diag_vehicle ON diagnoses(vehicle_id);
 CREATE INDEX IF NOT EXISTS ix_tickets_vehicle ON tickets(vehicle_id);
 CREATE INDEX IF NOT EXISTS ix_log_conv ON agent_log(conversation_id);
@@ -117,6 +128,11 @@ def conn() -> sqlite3.Connection:
         _conn = sqlite3.connect(settings.db_path, check_same_thread=False)
         _conn.row_factory = sqlite3.Row
         _conn.executescript(SCHEMA)
+        for sql in ("ALTER TABLE tickets ADD COLUMN mechanic TEXT",):  # миграция старых БД стенда
+            try:
+                _conn.execute(sql)
+            except sqlite3.OperationalError:
+                pass
     return _conn
 
 

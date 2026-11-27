@@ -1,10 +1,11 @@
 import { useMemo, useState } from 'react'
 import { useBack } from './backStack.js'
+import Journal from './Journal.jsx'
 
 const fmtDate = (iso) =>
   new Date(iso).toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' })
 
-export default function VehiclePicker({ vehicles, onStart }) {
+export default function VehiclePicker({ vehicles, onStart, onResume }) {
   const [q, setQ] = useState('')
   const [vehicle, setVehicle] = useState(null)
   const [session, setSession] = useState('')
@@ -38,7 +39,8 @@ export default function VehiclePicker({ vehicles, onStart }) {
           <div>{vehicle.make} {vehicle.model || ''} · {vehicle.garage_no}</div>
           <div className="muted">Двигатель {vehicle.engine_model} · {vehicle.fuel}</div>
         </div>
-        <h3>Проверка</h3>
+        <Journal vehicleId={vehicle.vehicle_id} onResume={onResume} />
+        <h3>Новая диагностика — проверка</h3>
         <div className="sessions">
           {vehicle.sessions.slice().reverse().map((s) => (
             <label key={s.session_id} className={'session' + (session === s.session_id ? ' active' : '')}>

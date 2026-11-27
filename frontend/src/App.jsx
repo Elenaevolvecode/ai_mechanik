@@ -44,6 +44,15 @@ export default function App() {
     }
   }
 
+  const resume = async (conversationId) => {
+    setError('')
+    try {
+      const c = await api.conversation(conversationId)
+      sessionStorage.setItem('conv', c.conversation_id)
+      setConv(c)
+    } catch (e) { setError(e.message) }
+  }
+
   useBack(Boolean(conv), () => { sessionStorage.removeItem('conv'); setConv(null) })
   useBack(mode === 'chief', () => { setMode('mechanic'); history.replaceState(history.state, '', '#') })
 
@@ -94,7 +103,7 @@ export default function App() {
       ) : conv ? (
         <Chat key={conv.conversation_id} conv={conv} config={config} lang={lang} />
       ) : (
-        <VehiclePicker vehicles={vehicles} onStart={start} />
+        <VehiclePicker vehicles={vehicles} onStart={start} onResume={resume} />
       )}
       </>}
     </div>

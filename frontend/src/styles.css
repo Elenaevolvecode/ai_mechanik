@@ -233,3 +233,14 @@ button { font: inherit; cursor: pointer; }
 .level-title { font-size: 19px; font-weight: 800; }
 .level-toggle { margin-left: auto; padding: 6px 10px; border-radius: 16px; border: 1px solid var(--accent); background: var(--card);
   color: inherit; font-size: 14px; }
+
+.journal { padding: 12px 14px; display: flex; flex-direction: column; gap: 10px; }
+.journal h3, .steps h4 { margin: 0; }
+.journal-conv { padding-top: 8px; border-top: 1px solid var(--border); display: flex; flex-direction: column; gap: 4px; }
+.resume-btn { align-self: flex-start; margin-top: 4px; padding: 10px 14px; border-radius: 12px; border: 2px solid var(--accent);
+  background: var(--card); color: inherit; font-weight: 700; }
+.journal-events ul { padding-left: 18px; font-size: 14px; }
+.steps { margin-top: 10px; padding: 12px 14px; display: flex; flex-direction: column; gap: 8px; }
+.step { display: flex; gap: 10px; align-items: flex-start; font-size: 16px; }
+.step input { width: 24px; height: 24px; flex: 0 0 auto; }
+.step.done > span { text-decoration: line-through; text-decoration-color: var(--muted); }
