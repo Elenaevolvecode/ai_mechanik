@@ -2,37 +2,41 @@ import { useEffect, useState } from 'react'
 import { api } from './api.js'
 
 const fmt = (iso) => (iso ? new Date(iso).toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : '')
-const KIND = { question: '💬', step: '✅', ticket: '📝', support: '📨' }
 const DECISION = { repair: '🔴 ремонт', recheck: '🟡 передиагностика', mismatch: '🟡 вероятная ошибка данных', normal: '🟢 норма', failed: '⚪ сбой записи' }
 
-// Журнал ремонта по машине: кто и что делал; новый механик продолжает с того же места
+// Журнал ремонта по машине: одна запись на проверку; внутри — все механики, кто что делал; продолжить с того же места
+const ACT = { question: '💬 спросил', step: '✅ отметил шаг', step_undo: '↩️ снял отметку', ticket: '📝', support: '📨' }
 export default function Journal({ vehicleId, onResume }) {
   const [j, setJ] = useState(null)
-  useEffect(() => { api.journal(vehicleId).then(setJ).catch(() => setJ({ conversations: [], events: [] })) }, [vehicleId])
+  useEffect(() => { api.journal(vehicleId).then(setJ).catch(() => setJ({ sessions: [] })) }, [vehicleId])
   if (!j) return <div className="muted">Загрузка журнала…</div>
-  if (!j.conversations.length && !j.events.length) return <div className="journal muted">📒 Журнал ремонта пуст — по этой машине ещё не работали.</div>
+  if (!j.sessions.length) return <div className="journal muted">📒 Журнал ремонта пуст — по этой машине ещё не работали.</div>
   return (
     <section className="journal card-box">
       <h3>📒 Журнал ремонта</h3>
-      {j.conversations.slice(0, 5).map((c) => (
-        <div key={c.conversation_id} className="journal-conv">
-          <div><b>{c.session_id}</b> · {DECISION[c.decision] || 'без диагностики'} · {fmt(c.updated_at)}</div>
-          <div className="muted small">
-            {c.mechanics.length ? `Механики: ${c.mechanics.join(', ')}` : 'Механик не указан'} · вопросов {c.questions_total}
-            {c.steps_total ? ` · шагов выполнено ${c.steps_done} из ${c.steps_total}` : ''}
+      {j.sessions.map((e) => {
+        const done = e.steps.filter((s) => s.done).length
+        return (
+          <div key={e.session_id} className="journal-conv">
+            <div><b>Проверка {e.session_id}</b> · {DECISION[e.decision] || 'без диагностики'} · {fmt(e.updated_at)}</div>
+            <div className="small">
+              {e.mechanics.map((m) => (
+                <div key={m.name}>👤 <b>{m.name}</b>: {[m.questions && `вопросов ${m.questions}`, m.steps && `шагов ${m.steps}`,
+                  m.tickets && `заявок ${m.tickets}`, m.support && `запросов ${m.support}`].filter(Boolean).join(', ') || 'открывал'}
+                  <span className="muted"> · {fmt(m.first)}{m.last !== m.first ? `–${fmt(m.last)}` : ''}</span></div>
+              ))}
+            </div>
+            {e.steps.length > 0 && <div className="small">Шаги ремонта: выполнено {done} из {e.steps.length}</div>}
+            <details className="journal-events">
+              <summary>Кто что делал ({e.activity.length})</summary>
+              <ul>{e.activity.map((x, i) => (
+                <li key={i}>{fmt(x.ts)} · <b>{x.who || 'механик'}</b> {ACT[x.kind] || ''} {x.kind === 'question' ? `«${x.text}»` : x.text}</li>
+              ))}</ul>
+            </details>
+            {e.resume_id && <button className="resume-btn" onClick={() => onResume(e.resume_id)}>▶ Продолжить с этого места</button>}
           </div>
-          {c.questions.length > 0 && <div className="small">Последний вопрос: «{c.questions[c.questions.length - 1].text}»</div>}
-          <button className="resume-btn" onClick={() => onResume(c.conversation_id)}>▶ Продолжить с этого места</button>
-        </div>
-      ))}
-      {j.events.length > 0 && (
-        <details className="journal-events">
-          <summary>Хронология ({j.events.length})</summary>
-          <ul>{j.events.map((e, i) => (
-            <li key={i}>{KIND[e.kind]} {fmt(e.ts)} · <b>{e.who || 'механик'}</b> · {e.text} <span className="muted">({e.session_id})</span></li>
-          ))}</ul>
-        </details>
-      )}
+        )
+      })}
     </section>
   )
 }

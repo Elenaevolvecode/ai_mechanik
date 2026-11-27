@@ -382,11 +382,16 @@ def test_repair_journal_handover():
     assert "Иванов" in system_messages(c)[0]["content"] and "22,6" in system_messages(c)[0]["content"]
     draft_id, _ = _ready_draft()
     tools.submit_draft(draft_id, mechanic="Петров")
+    c2 = tools.Conversation.create("M333YK47", "S-0005")   # повторное открытие той же проверки — та же запись
+    c2.ui.append({"role": "user", "text": "Получить результат диагностики", "mechanic": "Сидоров", "ts": tools.db.now()})
+    c2.save()
     j = journal.vehicle_journal("M333YK47")
-    conv = next(x for x in j["conversations"] if x["conversation_id"] == c.id)
-    assert conv["steps_done"] == 1 and conv["steps_total"] == 2 and conv["mechanics"] == ["Иванов"]
-    kinds = {(e["kind"], e["who"]) for e in j["events"]}
-    assert ("step", "Иванов") in kinds and ("ticket", "Петров") in kinds
+    sess = [x for x in j["sessions"] if x["session_id"] == "S-0005"]
+    assert len(sess) == 1
+    e = sess[0]
+    names = {m["name"]: m for m in e["mechanics"]}
+    assert names["Иванов"]["steps"] == 1 and names["Петров"]["tickets"] == 1 and "Сидоров" not in names
+    assert sum(1 for s in e["steps"] if s["done"]) == 1 and e["resume_id"]
 
 
 def test_local_provider_uses_names_as_is(monkeypatch):
@@ -396,3 +401,36 @@ def test_local_provider_uses_names_as_is(monkeypatch):
     monkeypatch.setattr(yandex.settings, "yandex_chat_model", "Qwen/Qwen3-30B-A3B")
     monkeypatch.setattr(yandex.settings, "yandex_base_url", "http://llm:8000/v1")
     assert yandex.chat_model_uri() == "Qwen/Qwen3-30B-A3B" and yandex.missing_settings() == []
+
+
+def test_unquoted_ban_becomes_recommendation():
+    from app.agent import fix_unquoted_bans
+    c = _conv("M333YK47", "S-0005")
+    c.assessment = {"urgency": "high"}
+    r = ("**Ограничения**\n- Выпуск в рейс запрещён до дефектовки.\n"
+         "«Категорически запрещается обливать топливный насос горячей водой» [236-3902150-Б РЭ, стр. 37](page:yamz236_re/37)\n"
+         "Прямого запрета в руководстве нет.")
+    out = fix_unquoted_bans(c, r)
+    assert "- Рекомендация: не выпускать в рейс до дефектовки (высокий приоритет)." in out
+    assert "Категорически запрещается обливать" in out and "Прямого запрета в руководстве нет." in out
+    c.assessment = {"urgency": "medium"}
+    assert "под наблюдением" in fix_unquoted_bans(c, "Эксплуатация запрещена.")
+
+
+def test_contradiction_common_condition():
+    """ЯМЗ-236 тепловые зазоры: общее условие обеих формулировок — «на холодном двигателе»."""
+    import pytest
+    from app.manuals import BY_ID
+    from app.rag import get_index
+    re_, rk = BY_ID["yamz236_re"].designation, BY_ID["yamz236_rk"].designation
+    if not any(ch["manual"] == rk and ch["pdf_page"] == 276 for ch in get_index().chunks):
+        pytest.skip("нет индекса")
+    out = tools.find_contradictions([(re_, 31), (rk, 269), (rk, 276)])
+    assert out and all("холодном" in c.get("common_condition", "") for c in out)
+
+
+def test_support_button_only_for_unresolved():
+    import re as _re
+    from app import agent
+    src = open(agent.__file__, encoding="utf-8").read()
+    assert _re.search(r'"рекомендация:" not in low_ru', src)

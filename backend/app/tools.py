@@ -251,6 +251,15 @@ def find_contradictions(pages: list[tuple[str, int]]) -> list[dict]:
                 seen.add(key)
                 cite = lambda f: f"[{f['manual']}, стр. {f['pdf_page']}](page:{BY_DESIGNATION[f['manual']].id}/{f['pdf_page']})"  # noqa: E731
                 out.append({"value": " ".join(a["value"]), "a": a["quote"], "a_cite": cite(a), "b": b["quote"], "b_cite": cite(b)})
+    # условие, которое допускают обе формулировки (оно есть в каждом документе): его и рекомендовать
+    cold = {f["manual"]: f for f in facts if re.search(r"на\s+холодном\s+двигател", f["quote"], re.IGNORECASE)}
+    for c in out:
+        ma = next(f["manual"] for f in facts if f["quote"] == c["a"])
+        mb = next(f["manual"] for f in facts if f["quote"] == c["b"])
+        if ma in cold and mb in cold:
+            c["common_condition"] = ("Обе формулировки допускают условие «на холодном двигателе» (" + cite(cold[ma]) + ", " +
+                                     cite(cold[mb]) + "). Рекомендуй именно его. «Не ранее чем через 15 минут» НЕ строже и само "
+                                     "по себе не подтверждает, что двигатель остыл; «менее чем через 15 минут» — двигатель ещё тёплый.")
     return out
 
 

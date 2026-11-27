@@ -62,39 +62,79 @@ def steps_summary_for_prompt(conv) -> str:
     return f"\nЖурнал ремонта по этой проверке — уже выполнено: {items}. Не предлагай эти шаги заново, продолжай со следующего."
 
 
+_AUTO = re.compile(r"^\s*получить результат диагностики\s*$|^\s*всё равно создать заявку|^я понимаю, что уверенность", re.I)
+
+
 def vehicle_journal(vehicle_id: str) -> dict:
-    convs = []
+    """Одна запись на проверку (последняя активность сверху). Внутри — все механики, работавшие над ней: кто спрашивал,
+    кто и когда отметил шаги, кто подтвердил заявку, кто отправил запрос в техподдержку."""
+    by_session: dict[str, dict] = {}
+
+    def entry(sid: str) -> dict:
+        return by_session.setdefault(sid, {"session_id": sid, "conversations": [], "activity": [], "updated_at": "",
+                                           "decision": None, "title": None, "steps": [], "resume_id": None})
+
     for r in db.query("SELECT conversation_id, created_at, updated_at, session_id, state_json FROM conversations "
-                      "WHERE vehicle_id = ? ORDER BY updated_at DESC", (vehicle_id,)):
+                      "WHERE vehicle_id = ? ORDER BY updated_at", (vehicle_id,)):
         st = json.loads(r["state_json"])
         ui = st.get("ui", [])
-        questions = [{"text": m["text"][:200], "mechanic": m.get("mechanic"), "ts": m.get("ts")}
-                     for m in ui if m.get("role") == "user"]
-        if not questions:
-            continue  # пустой диалог (машину открыли и сразу закрыли)
-        steps = {x["idx"]: x for x in db.query("SELECT idx, done, done_by, done_at FROM repair_steps WHERE conversation_id = ?",
-                                                (r["conversation_id"],))}
-        n_steps = len(steps_from_ui(ui))
+        questions = [m for m in ui if m.get("role") == "user" and not _AUTO.match(m.get("text", ""))]
+        e = entry(r["session_id"])
         a = st.get("assessment") or {}
-        convs.append({"conversation_id": r["conversation_id"], "session_id": r["session_id"], "created_at": r["created_at"],
-                      "updated_at": r["updated_at"], "title": a.get("title"), "decision": a.get("decision"),
-                      "mechanics": sorted({q["mechanic"] for q in questions if q["mechanic"]}),
-                      "questions": questions[-6:], "questions_total": len(questions),
-                      "steps_total": n_steps, "steps_done": sum(1 for x in steps.values() if x["done"])})
+        if a:
+            e["decision"], e["title"] = a.get("decision"), a.get("title")
+        for q in questions:
+            e["activity"].append({"ts": q.get("ts") or r["updated_at"], "who": q.get("mechanic"), "kind": "question",
+                                  "text": q["text"][:200]})
+        if questions or steps_from_ui(ui):
+            e["conversations"].append(r["conversation_id"])
+            e["resume_id"] = r["conversation_id"]          # продолжать — с последнего диалога по проверке
+            e["updated_at"] = max(e["updated_at"], r["updated_at"])
+        if steps_from_ui(ui):
+            e["steps_conv"] = r["conversation_id"]
+    for s_ in db.query("SELECT conversation_id, session_id, idx, text, done, done_by, done_at FROM repair_steps "
+                       "WHERE vehicle_id = ? ORDER BY done_at", (vehicle_id,)):
+        e = entry(s_["session_id"])
+        e["activity"].append({"ts": s_["done_at"], "who": s_["done_by"], "kind": "step" if s_["done"] else "step_undo",
+                              "text": s_["text"]})
+        e["updated_at"] = max(e["updated_at"], s_["done_at"] or "")
     tickets = db.query("SELECT ticket_id, created_at, session_id, anomaly_type, urgency, mechanic, conversation_id FROM tickets "
-                       "WHERE vehicle_id = ? ORDER BY id DESC", (vehicle_id,))
+                       "WHERE vehicle_id = ? ORDER BY id", (vehicle_id,))
+    for t in tickets:
+        e = entry(t["session_id"])
+        e["activity"].append({"ts": t["created_at"], "who": t["mechanic"], "kind": "ticket",
+                              "text": f"Подтвердил заявку {t['ticket_id']} (приоритет {_URG.get(t['urgency'], t['urgency'])})"})
+        e["updated_at"] = max(e["updated_at"], t["created_at"])
     support = db.query("SELECT number, created_at, session_id, mechanic, question, status, conversation_id FROM support_requests "
-                       "WHERE vehicle_id = ? ORDER BY id DESC", (vehicle_id,))
-    steps = db.query("SELECT conversation_id, session_id, text, done_by, done_at FROM repair_steps "
-                     "WHERE vehicle_id = ? AND done = 1 ORDER BY done_at DESC", (vehicle_id,))
-    events = ([{"ts": q["ts"] or c["created_at"], "kind": "question", "who": q["mechanic"], "text": q["text"],
-                "session_id": c["session_id"], "conversation_id": c["conversation_id"]} for c in convs for q in c["questions"]]
-              + [{"ts": s["done_at"], "kind": "step", "who": s["done_by"], "text": s["text"], "session_id": s["session_id"],
-                  "conversation_id": s["conversation_id"]} for s in steps]
-              + [{"ts": t["created_at"], "kind": "ticket", "who": t["mechanic"], "text": f"Заявка {t['ticket_id']} ({t['anomaly_type']})",
-                  "session_id": t["session_id"], "conversation_id": t["conversation_id"]} for t in tickets]
-              + [{"ts": s["created_at"], "kind": "support", "who": s["mechanic"], "text": f"Запрос в техподдержку {s['number']}",
-                  "session_id": s["session_id"], "conversation_id": s["conversation_id"]} for s in support])
-    events.sort(key=lambda e: e["ts"] or "", reverse=True)
-    return {"vehicle_id": vehicle_id, "conversations": convs, "tickets": tickets, "support_requests": support,
-            "events": events[:50]}
+                       "WHERE vehicle_id = ? ORDER BY id", (vehicle_id,))
+    for q in support:
+        e = entry(q["session_id"])
+        e["activity"].append({"ts": q["created_at"], "who": q["mechanic"], "kind": "support",
+                              "text": f"Запрос в техподдержку {q['number']}"})
+        e["updated_at"] = max(e["updated_at"], q["created_at"])
+    out = []
+    for e in by_session.values():
+        if not e["activity"]:
+            continue  # открывали, но не работали: без вопросов, шагов и заявок не показываем
+        e["activity"].sort(key=lambda x: x["ts"] or "")
+        if e.get("steps_conv"):
+            from .tools import Conversation
+            c = Conversation.load(e["steps_conv"])
+            e["steps"] = conversation_steps(c) if c else []
+        people: dict[str, dict] = {}
+        for x in e["activity"]:
+            p = people.setdefault(x["who"] or "механик не указан", {"name": x["who"] or "механик не указан", "questions": 0,
+                                                                    "steps": 0, "tickets": 0, "support": 0,
+                                                                    "first": x["ts"], "last": x["ts"]})
+            key = {"question": "questions", "step": "steps", "ticket": "tickets", "support": "support"}.get(x["kind"])
+            if key:
+                p[key] += 1
+            p["last"] = x["ts"]
+        e["mechanics"] = list(people.values())
+        e.pop("steps_conv", None)
+        out.append(e)
+    out.sort(key=lambda e: e["updated_at"], reverse=True)
+    return {"vehicle_id": vehicle_id, "sessions": out, "tickets": tickets, "support_requests": support}
+
+
+_URG = {"high": "высокий", "medium": "средний", "low": "низкий"}

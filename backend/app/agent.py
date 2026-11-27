@@ -51,7 +51,10 @@ SYSTEM_STATIC = """Ты — «Цифровой механик», помощни�
    которое допускают обе формулировки; более строгое требование; перекрёстная ссылка; перевод единиц) — отдельной
    строкой «Рекомендация: … — потому что …» с объяснением. Если вывести нельзя — строкой: «Вывести решение из руководства
    нельзя — нажмите «Запрос в техподдержку», вопрос передадут производителю двигателя». Условия и сроки вне цитаты
-   своими словами не пересказывай и формулировки разных документов не смешивай.
+   своими словами не пересказывай и формулировки разных документов не смешивай (нельзя «на холодном двигателе (менее чем
+   через 15 мин)» — условие одного документа в скобках к другому). «Строже» — только то, что действительно гарантирует
+   результат: «не ранее чем через N минут после остановки» не гарантирует, что двигатель остыл. Если обе формулировки
+   допускают одно условие (поле common_condition) — рекомендуй его.
 5. Следуй assessment.instruction. failed — ни слова о двигателе, повторить запись. normal — эксплуатировать дальше.
    mismatch — тип не подходит к двигателю: вероятная ошибка диагностики или данных, повторная диагностика, без заявки.
    recheck — предупредить о низкой уверенности (assessment.basis), рекомендовать повторную диагностику; заявку не
@@ -308,6 +311,7 @@ def run_turn(conv: Conversation, user_text: str, lang: str | None = None, voice:
             reply, dropped_norms = drop_unsupported_norms(conv, reply)
             if dropped_norms:
                 log_step(conv.id, turn_id, "fix", "removed_unsupported_norms", removed=dropped_norms)
+            reply = fix_unquoted_bans(conv, reply)
             reply = fix_hypothesis_quotes(reply)
             reply = strip_general_numbers(reply)
             reply = keep_sourced_parts(reply)
@@ -337,8 +341,9 @@ def run_turn(conv: Conversation, user_text: str, lang: str | None = None, voice:
     if drafts:  # черновик показан карточкой — в чате только короткая фраза, без дублирования полей
         reply = "Черновик заявки готов — проверьте его и нажмите «Подтвердить и отправить»."
     item = {"role": "assistant", "text": reply, "tools": tools_used}
-    if "противоречие" in (reply_ru or reply).lower() and "в руководствах противоречие" in (reply_ru or reply).lower():
-        item["contradiction"] = True   # в чате — кнопка «Запрос в техподдержку»
+    low_ru = (reply_ru or reply).lower()
+    if "в руководствах противоречие" in low_ru and ("вывести решение" in low_ru or "рекомендация:" not in low_ru):
+        item["contradiction"] = True   # неразрешённое противоречие: в чате — кнопка «Запрос в техподдержку»
     if refusal:
         item["ticket_refusal"] = refusal
         cut = item["text"].find("РЕКОМЕНДАЦИЯ НА ДЕФЕКТОВКУ")  # текст рекомендации показан карточкой — не дублируем
@@ -508,6 +513,33 @@ def fix_hypothesis_quotes(reply: str) -> str:
     for line in reply.split("\n"):
         if re.search(r"гипотеза\s*:", line, re.I) and not _PAGE_LINK.search(line):
             line = re.sub(r"[«»]", "", line)
+        out.append(line)
+    return "\n".join(out)
+
+
+_BAN = re.compile(r"запре(?:щ|т)\w*", re.IGNORECASE)
+_NO_BAN = re.compile(r"\bне\s+запрещ|запрет\w*[^.]{0,40}\bнет\b|\bнет\b[^.]{0,40}запрет|без\s+запрет", re.IGNORECASE)
+_BAN_RECOMMEND = {
+    "high": "Рекомендация: не выпускать в рейс до дефектовки (высокий приоритет).",
+    "medium": "Рекомендация: дефектовка на ближайшем ТО, до неё — эксплуатация под наблюдением (средний приоритет).",
+    "low": "Рекомендация: машина может работать, узел — на следующей проверке (низкий приоритет).",
+}
+
+
+def fix_unquoted_bans(conv: Conversation, reply: str) -> str:
+    """Запрет — только с дословной цитатой руководства и ссылкой на страницу. Строка с «запрещ…/запрет…» без ссылки
+    заменяется рекомендацией по приоритету (выпуск в рейс) или переписывается как рекомендация."""
+    urgency = (conv.assessment or {}).get("urgency") or "medium"
+    out = []
+    for line in reply.split("\n"):
+        if _BAN.search(line) and not _PAGE_LINK.search(line) and not _NO_BAN.search(line):
+            if re.search(r"рейс|выпуск|эксплуатац|ехать|движени", line, re.IGNORECASE):
+                prefix = re.match(r"^\s*(?:[-*•]|\d+[.)])?\s*", line).group(0)
+                line = prefix + _BAN_RECOMMEND.get(urgency, _BAN_RECOMMEND["medium"])
+            else:
+                line = _BAN.sub("не рекомендуется", line)
+                if not re.search(r"рекомендац", line, re.IGNORECASE):
+                    line = re.sub(r"^(\s*(?:[-*•]|\d+[.)])?\s*)", r"\1Рекомендация: ", line, count=1)
         out.append(line)
     return "\n".join(out)
 
