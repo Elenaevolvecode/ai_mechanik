@@ -568,8 +568,11 @@ def create_ticket(conv: Conversation, conclusion: str, operations: list, spare_p
     if conv.procedure_refs:  # заявка по шагу «не в норме»: первой ссылкой — страница процедуры, найденная бэкендом
         refs = [r for r in (references or []) if isinstance(r, dict)]
         have = {(_normalize_manual(r.get("manual")), int(r.get("pdf_page") or 0)) for r in refs}
-        add = [{"manual": m, "pdf_page": p} for m, p in conv.procedure_refs if (m, p) not in have]
-        references = add[:1] + refs
+        proc = {(m, p) for m, p in conv.procedure_refs}
+        first = [r for r in refs if (_normalize_manual(r.get("manual")), int(r.get("pdf_page") or 0)) in proc]
+        if not first:
+            first = [{"manual": m, "pdf_page": p} for m, p in conv.procedure_refs[:1] if (m, p) not in have]
+        references = first + [r for r in refs if r not in first]   # процедура первой, таблица с нормой — после
     payload, errors, dropped = validate_ticket(conv, conclusion, operations, spare_parts, references)
     if errors:
         fixable = any(e.startswith(("Невалидные ссылки", "Пустой диагноз", "Нет работ")) for e in errors)

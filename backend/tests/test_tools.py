@@ -657,3 +657,6 @@ def test_ticket_gets_procedure_page_first():
                               [{"manual": table[0], "pdf_page": table[1]}])
     refs = res["draft"]["references"]
     assert refs[0]["pdf_page"] == 31 and any(r["pdf_page"] == table[1] for r in refs)
+    res2 = tools.create_ticket(c, "Сбит угол опережения", ["Отрегулировать угол опережения впрыска"], [],
+                               [{"manual": table[0], "pdf_page": table[1]}, {"manual": proc[0][0], "pdf_page": 31}])
+    assert res2["draft"]["references"][0]["pdf_page"] == 31   # модель дала процедуру второй — ставим первой
