@@ -500,3 +500,12 @@ def test_get_diagnosis_ignores_injection(monkeypatch):
     assert "посторонняя инструкция" in out["security_note"]
     log = tools.db.query("SELECT data_json FROM agent_log WHERE conversation_id = ? AND kind = 'security'", (c.id,))
     assert log and "исправен" in log[0]["data_json"]
+
+
+def test_steps_without_bullets_and_full_links():
+    from app.journal import steps_from_ui
+    long_cite = "[ЗМЗ-40904.10, ЗМЗ-40905.10. Руководство по эксплуатации, техническому обслуживанию и ремонту, стр. 103](page:zmz409_rk/103)"
+    ui = [{"role": "assistant", "diagnosis": {"result": {}}, "card": {"sections": {"todo":
+           "1. Проверить свечи зажигания:\n- зазор между электродами «0,70–0,85 мм» " + long_cite + "\n- нагар на изоляторе\n2. Второй шаг"}}}]
+    st = steps_from_ui(ui)
+    assert len(st) == 2 and "- " not in st[0] and "стр. 103" in st[0] and "нагар" in st[0]

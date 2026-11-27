@@ -245,3 +245,6 @@ button { font: inherit; cursor: pointer; }
 .step input { width: 24px; height: 24px; flex: 0 0 auto; }
 .step.done > span { text-decoration: line-through; text-decoration-color: var(--muted); }
 .security-warn { padding: 10px 12px; border-radius: 10px; background: var(--warn); border: 2px solid var(--warn-b); font-weight: 700; margin-bottom: 8px; }
+.step-text { display: block; }
+.step-text.clamp { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.step-more { display: block; margin-top: 2px; padding: 4px 0; border: none; background: none; color: var(--accent); font-size: 14px; }

@@ -43,6 +43,7 @@ export default function Journal({ vehicleId, onResume }) {
 
 export function StepsPanel({ convId, refreshKey }) {
   const [steps, setSteps] = useState([])
+  const [open, setOpen] = useState({})
   useEffect(() => { api.steps(convId).then(setSteps).catch(() => setSteps([])) }, [convId, refreshKey])
   if (!steps.length) return null
   const toggle = async (s) => {
@@ -55,7 +56,14 @@ export function StepsPanel({ convId, refreshKey }) {
       {steps.map((s) => (
         <label key={s.idx} className={'step' + (s.done ? ' done' : '')}>
           <input type="checkbox" checked={s.done} onChange={() => toggle(s)} />
-          <span>{s.text}{s.done && <span className="muted small"> — {s.done_by || 'механик'}, {fmt(s.done_at)}</span>}</span>
+          <span>
+            <span className={'step-text' + (s.text.length > 140 && !open[s.idx] ? ' clamp' : '')}>{s.text}</span>
+            {s.text.length > 140 && (
+              <button type="button" className="step-more" onClick={(e) => { e.preventDefault(); setOpen({ ...open, [s.idx]: !open[s.idx] }) }}>
+                {open[s.idx] ? 'Свернуть' : 'Показать полностью'}</button>
+            )}
+            {s.done && <span className="muted small"> — {s.done_by || 'механик'}, {fmt(s.done_at)}</span>}
+          </span>
         </label>
       ))}
     </section>

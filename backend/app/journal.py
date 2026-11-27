@@ -10,6 +10,7 @@ from . import db
 from .card import split_sections
 
 _STEP = re.compile(r"^\s*(\d+)[.)]\s+(.+)$")
+_BULLET = re.compile(r"^\s*(?:[-*•–]\s+)+")
 _LINK = re.compile(r"\s*\[([^\]]*)\]\(page:[^)]*\)")
 
 
@@ -31,8 +32,8 @@ def steps_from_ui(ui: list[dict]) -> list[str]:
                 cur = mm.group(2)
                 steps.append(cur)
             elif cur is not None and line.strip() and not line.strip().startswith(("**",)):
-                steps[-1] += " " + line.strip()
-        return [_plain(s)[:400] for s in steps]
+                steps[-1] += "; " + _BULLET.sub("", line.strip())
+        return [_plain(_BULLET.sub("", s)).strip(" ;") for s in steps]   # целиком: длинный пункт сворачивает интерфейс
     return []
 
 
