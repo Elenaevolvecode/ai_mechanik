@@ -129,9 +129,11 @@ def get_conversation(conversation_id: str):
 
 
 @app.post("/api/conversations/{conversation_id}/messages")
-def post_message(conversation_id: str, req: MessageRequest):
+def post_message(conversation_id: str, req: MessageRequest, x_mechanic: str | None = Header(default=None)):
     conv = _conv(conversation_id)
-    return run_turn(conv, req.text.strip(), req.lang, req.voice)
+    name = _mechanic_name(x_mechanic)
+    row = _mechanic_row(name) if name else None
+    return run_turn(conv, req.text.strip(), req.lang, req.voice, mechanic=name, level=(row or {}).get("level"))
 
 
 @app.post("/api/conversations/{conversation_id}/ack_low_confidence")
@@ -188,6 +190,20 @@ def me(x_mechanic: str | None = Header(default=None)):
     if not row or not row["pd_consent_at"]:
         raise HTTPException(401, "Нужен вход")
     return row
+
+
+class LevelRequest(BaseModel):
+    level: str = Field(pattern="^(expert|novice)$")
+
+
+@app.post("/api/mechanics/me/level")
+def set_level(req: LevelRequest, x_mechanic: str | None = Header(default=None)):
+    """Режим опыта: «Опытный — только главное» или «Новичок — подробно на каждом шаге»."""
+    name = _mechanic_name(x_mechanic)
+    if not name or not _mechanic_row(name):
+        raise HTTPException(401, "Нужен вход")
+    db.execute("UPDATE mechanics SET level = ? WHERE name = ?", (req.level, name))
+    return _mechanic_row(name)
 
 
 class SupportRequest(BaseModel):

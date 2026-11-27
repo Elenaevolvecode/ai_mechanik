@@ -39,7 +39,7 @@ function WarmupButton() {
       <button onClick={run} disabled={state === 'busy'}>{state === 'busy' ? 'Прогрев… (до минуты)' : '🔥 Прогрев перед демо'}</button>
       {state && state !== 'busy' && (state.error
         ? <div className="alert">{state.error}</div>
-        : <div className="muted small">Готово за {state.seconds} с: {state.checks.map((c) => `${c.vehicle_id} ${c.error ? '✗' : c.cached ? '✓ (из кэша)' : '✓'}`).join(', ')}</div>)}
+        : <div className="muted small">Готово за {state.seconds} с: {state.checks.map((c) => `${c.vehicle_id}${c.level === "novice" ? " (новичок)" : ""} ${c.error ? '✗' : c.cached ? '✓ (из кэша)' : '✓'}`).join(', ')}</div>)}
     </div>
   )
 }

@@ -86,6 +86,8 @@ class Conversation:
         self.ui: list[dict] = s.get("ui", [])                     # что показываем в чате
         self.lang: str | None = s.get("lang")                     # язык механика (голосовой ввод)
         self.low_conf_ack: bool = s.get("low_conf_ack", False)    # механик подтвердил заявку при низкой уверенности
+        self.mechanic: str | None = s.get("mechanic")             # кто ведёт диалог сейчас (журнал ремонта)
+        self.level: str | None = s.get("level")                   # expert | novice — подробность ответов
         self.ticket_requested: bool = False                       # в текущем ходе механик попросил заявку (не хранится)
 
     @property
@@ -110,7 +112,7 @@ class Conversation:
     def state(self) -> dict:
         return {"messages": self.messages, "diagnosis": self.diagnosis, "assessment": self.assessment,
                 "seen_pages": self.seen_pages, "ui": self.ui, "lang": self.lang,
-                "low_conf_ack": self.low_conf_ack}
+                "low_conf_ack": self.low_conf_ack, "mechanic": self.mechanic, "level": self.level}
 
     def save(self):
         db.execute("UPDATE conversations SET state_json = ?, updated_at = ? WHERE conversation_id = ?",

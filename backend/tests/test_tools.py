@@ -349,3 +349,18 @@ def test_login_requires_both_consents():
     assert cl.get("/api/mechanics/me", headers={"X-Mechanic": quote("Петров")}).json()["name"] == "Петров"
     assert cl.get("/api/mechanics/me", headers={"X-Mechanic": quote("Неизвестный")}).status_code == 401
     assert tools.db.query("SELECT count(*) AS n FROM consents WHERE name = 'Петров'")[0]["n"] == 1
+
+
+def test_level_changes_prompt_not_rules():
+    from app.agent import LEVEL_HINTS, SYSTEM_STATIC, _cache_key, system_messages
+    c = _conv("M333YK47", "S-0005")
+    base = system_messages(c)[0]["content"]
+    c.level = "novice"
+    nov = system_messages(c)[0]["content"]
+    k_nov = _cache_key(c)
+    c.level = "expert"
+    exp = system_messages(c)[0]["content"]
+    assert nov.startswith(SYSTEM_STATIC) and exp.startswith(SYSTEM_STATIC)  # правила те же, статичная часть первой
+    assert LEVEL_HINTS["novice"] in nov and LEVEL_HINTS["expert"] in exp and "НОВИЧОК" not in base
+    assert k_nov != _cache_key(c)  # кэш ответа раздельный по режиму
+    assert len(system_messages(c)) == 1

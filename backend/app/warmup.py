@@ -10,6 +10,9 @@ from .agent import SYSTEM_STATIC, run_turn
 from .rag import get_index
 from .tools import TOOL_SCHEMAS, Conversation
 
+# кэш ответа отдельный для каждого режима опыта механика — греем оба
+LEVELS = ("expert", "novice")
+
 # Проверки из сценария демо-видео (docs/ВИДЕО.md)
 DEMO_CHECKS = [
     ("M333YK47", "S-0005"),   # С1: отклонение F08, ЯМЗ-236М2 → карточка → заявка
@@ -38,17 +41,17 @@ def warmup(render_page=None) -> dict:
         out["model"] = warm_model()
     except Exception as e:  # демо не должно падать из-за прогрева
         out["model"] = {"error": str(e)[:200]}
-    for vid, sid in DEMO_CHECKS:
+    for (vid, sid), level in ((c, lv) for lv in LEVELS for c in DEMO_CHECKS):
         t1 = time.monotonic()
         conv = Conversation.create(vid, sid)
         try:
-            r = run_turn(conv, "Получить результат диагностики")
+            r = run_turn(conv, "Получить результат диагностики", level=level)
             msg = r["message"]
             pages = [(c["manual_id"], c["pdf_page"]) for c in (msg.get("card") or {}).get("cites", [])]
             if render_page:
                 for mid, page in pages:
                     render_page(mid, page)
-            out["checks"].append({"vehicle_id": vid, "session_id": sid, "cached": bool(msg.get("cached")),
+            out["checks"].append({"vehicle_id": vid, "session_id": sid, "level": level, "cached": bool(msg.get("cached")),
                                   "decision": (msg.get("diagnosis") or {}).get("assessment", {}).get("decision"),
                                   "tokens_in": r["tokens_in"], "pages_rendered": len(pages),
                                   "seconds": round(time.monotonic() - t1, 1)})

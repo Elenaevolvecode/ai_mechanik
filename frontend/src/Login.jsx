@@ -69,3 +69,23 @@ export default function Login({ onLogin }) {
     </main>
   )
 }
+
+export const LEVELS = {
+  expert: { icon: '🛠', title: 'Опытный — только главное', hint: 'Нормативы, страницы руководства, короткие шаги без очевидных пояснений' },
+  novice: { icon: '📘', title: 'Новичок — подробно на каждом шаге', hint: 'Что сделать, зачем, каким инструментом и что считать нормой' },
+}
+
+export function LevelPicker({ onPick }) {
+  return (
+    <main className="page">
+      <h2>Как вам удобнее?</h2>
+      <div className="muted">Режим можно сменить в шапке в любой момент. Нормативы и ссылки на руководство — одинаковые в обоих режимах.</div>
+      {Object.entries(LEVELS).map(([k, l]) => (
+        <button key={k} className="level-opt" onClick={() => onPick(k)}>
+          <span className="level-title">{l.icon} {l.title}</span>
+          <span className="muted">{l.hint}</span>
+        </button>
+      ))}
+    </main>
+  )
+}

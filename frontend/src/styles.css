@@ -227,3 +227,9 @@ button { font: inherit; cursor: pointer; }
 .check input { width: 26px; height: 26px; flex: 0 0 auto; }
 .demo-badge { padding: 8px 12px; border-radius: 10px; background: var(--warn); border: 1px solid var(--warn-b); font-weight: 700; }
 .policy p { line-height: 1.45; }
+
+.level-opt { display: flex; flex-direction: column; gap: 4px; text-align: left; padding: 18px 16px; border-radius: 14px;
+  border: 2px solid var(--accent); background: var(--card); color: inherit; }
+.level-title { font-size: 19px; font-weight: 800; }
+.level-toggle { margin-left: auto; padding: 6px 10px; border-radius: 16px; border: 1px solid var(--accent); background: var(--card);
+  color: inherit; font-size: 14px; }

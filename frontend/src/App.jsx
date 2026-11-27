@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { api, getMechanic } from './api.js'
-import Login from './Login.jsx'
+import Login, { LEVELS, LevelPicker } from './Login.jsx'
 import VehiclePicker from './VehiclePicker.jsx'
 import Chat from './Chat.jsx'
 import Dashboard from './Dashboard.jsx'
@@ -14,6 +14,9 @@ export default function App() {
   const [conv, setConv] = useState(null) // {conversation_id, vehicle, session_id}
   const [mechanic, setMechanic] = useState(getMechanic)
   const saveMechanic = (m) => { setMechanic(m); try { localStorage.setItem('mechanic', JSON.stringify(m)) } catch { /* приватный режим */ } }
+  const pickLevel = async (level) => {
+    try { saveMechanic(await api.setLevel(level)) } catch (e) { setError(e.message) }
+  }
   const logout = () => { try { localStorage.removeItem('mechanic') } catch { /* */ } ; sessionStorage.removeItem('conv'); setConv(null); setMechanic(null) }
   const [mode, setMode] = useState(() => (location.hash === '#chief' ? 'chief' : 'mechanic'))
   const [lang, setLang] = useState(() => { try { return localStorage.getItem('lang') || 'ru' } catch { return 'ru' } })
@@ -73,11 +76,15 @@ export default function App() {
       {mechanic && (
         <div className="userbar">
           <span>👤 {mechanic.name}</span>
+          {mechanic.level && (
+            <button className="level-toggle" onClick={() => pickLevel(mechanic.level === 'expert' ? 'novice' : 'expert')}
+              title="Сменить режим подробности">{LEVELS[mechanic.level].icon} {mechanic.level === 'expert' ? 'Опытный' : 'Новичок'} ⇄</button>
+          )}
           <button className="link-btn" onClick={logout}>Выйти</button>
         </div>
       )}
       {error && <div className="alert">{error}</div>}
-      {!mechanic ? <Login onLogin={saveMechanic} /> : <>
+      {!mechanic ? <Login onLogin={saveMechanic} /> : !mechanic.level ? <LevelPicker onPick={pickLevel} /> : <>
       <nav className="modes">
         <button className={mode === 'mechanic' ? 'active' : ''} onClick={() => switchMode('mechanic')}>🔧 Механик</button>
         <button className={mode === 'chief' ? 'active' : ''} onClick={() => switchMode('chief')}>👷 Главный механик</button>

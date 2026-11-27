@@ -76,7 +76,16 @@ SYSTEM_STATIC = """Ты — «Цифровой механик», помощни�
 """
 
 SYSTEM_DYNAMIC = """Машина: {vehicle_id}, {make} {model}, {vehicle_type}. Двигатель: {engine_model} ({fuel}). Проверка: {session_id}.
-Руководства на этот двигатель: {manuals}."""
+Руководства на этот двигатель: {manuals}.{level}"""
+
+# режим опыта механика (выбирает сам, меняется в шапке): влияет на подробность, но не на правила цифр и цитат
+LEVEL_HINTS = {
+    "expert": ("\nМеханик ОПЫТНЫЙ — только главное: нормативы цитатой со ссылкой, шаги по одной строке, без очевидных "
+               "пояснений и без объяснения, зачем это делать. В каждом блоке карточки — 1–2 строки."),
+    "novice": ("\nМеханик НОВИЧОК — подробно на каждом шаге: что сделать, зачем, каким инструментом, на что смотреть и что "
+               "считать нормой (норматив — цитатой со ссылкой); простые слова, термины поясняй в скобках. Правила о цифрах "
+               "и цитатах те же: всё, чего нет в найденных фрагментах, — только «Гипотеза:» или «Не из руководства:» без чисел."),
+}
 
 
 LANGS = {"ru": "русский", "uz": "узбекский", "tg": "таджикский", "ky": "киргизский", "kk": "казахский", "en": "английский"}
@@ -151,15 +160,17 @@ def system_messages(conv: Conversation) -> list[dict]:
     return [{"role": "system", "content": SYSTEM_STATIC + "\n" + SYSTEM_DYNAMIC.format(
         vehicle_id=v["vehicle_id"], make=v["make"], model=v.get("model") or "", vehicle_type=v["vehicle_type"],
         engine_model=v["engine_model"], fuel=v["fuel"], session_id=conv.session_id,
-        manuals="; ".join(m.designation for m in manuals_for_engine(v["engine_model"])))}]
+        manuals="; ".join(m.designation for m in manuals_for_engine(v["engine_model"])),
+        level=LEVEL_HINTS.get(conv.level or "", ""))}]
 
 
 _FIRST_TURN = re.compile(r"^\s*получить результат диагностики\s*$", re.IGNORECASE)
 
 
-def _cache_key() -> str:
+def _cache_key(conv: Conversation) -> str:
     import hashlib
-    raw = "|".join([yandex.chat_model_uri(), settings.llm_reasoning_effort, SYSTEM_STATIC, SYSTEM_DYNAMIC])
+    raw = "|".join([yandex.chat_model_uri(), settings.llm_reasoning_effort, SYSTEM_STATIC, SYSTEM_DYNAMIC,
+                    LEVEL_HINTS.get(conv.level or "", "")])
     return hashlib.sha1(raw.encode()).hexdigest()[:16]
 
 
@@ -171,7 +182,7 @@ def _cacheable(conv: Conversation, user_text: str) -> bool:
 def _from_cache(conv: Conversation, turn_id: str, user_text: str) -> dict | None:
     """Повторное открытие той же проверки: ответ из БД без вызова модели."""
     rows = db.query("SELECT item_json, state_json FROM answer_cache WHERE vehicle_id = ? AND session_id = ? AND cache_key = ?",
-                    (conv.vehicle_id, conv.session_id, _cache_key()))
+                    (conv.vehicle_id, conv.session_id, _cache_key(conv)))
     if not rows:
         return None
     item, state = json.loads(rows[0]["item_json"]), json.loads(rows[0]["state_json"])
@@ -197,16 +208,21 @@ def _to_cache(conv: Conversation, item: dict):
     state = {"messages": conv.messages, "diagnosis": conv.diagnosis, "assessment": conv.assessment,
              "seen_pages": conv.seen_pages}
     db.execute("INSERT OR REPLACE INTO answer_cache(vehicle_id, session_id, cache_key, created_at, item_json, state_json) "
-               "VALUES (?,?,?,?,?,?)", (conv.vehicle_id, conv.session_id, _cache_key(), db.now(), db.dumps(item), db.dumps(state)))
+               "VALUES (?,?,?,?,?,?)", (conv.vehicle_id, conv.session_id, _cache_key(conv), db.now(), db.dumps(item), db.dumps(state)))
 
 
 VOICE_HINT = ("[надиктовано голосом — возможны ошибки распознавания технических терминов (например, «в поиске аня» = "
               "«впрыскивания»). Пойми смысл, исправь термины и в search_manual пиши правильные слова.] ")
 
 
-def run_turn(conv: Conversation, user_text: str, lang: str | None = None, voice: bool = False) -> dict:
+def run_turn(conv: Conversation, user_text: str, lang: str | None = None, voice: bool = False,
+             mechanic: str | None = None, level: str | None = None) -> dict:
     """Один ход диалога: сообщение механика → (вызовы инструментов) → ответ."""
     turn_id = "T-" + uuid.uuid4().hex[:8]
+    if mechanic:
+        conv.mechanic = mechanic
+    if level in LEVEL_HINTS:
+        conv.level = level
     if lang:
         conv.lang = lang if lang in LANGS else None
     conv.ticket_requested = bool(re.search(r"заявк|ticket", user_text, re.IGNORECASE))  # F7: по команде механика
@@ -216,8 +232,9 @@ def run_turn(conv: Conversation, user_text: str, lang: str | None = None, voice:
         if cached:
             return cached
     conv.messages.append({"role": "user", "content": (VOICE_HINT + user_text) if voice else user_text})
-    conv.ui.append({"role": "user", "text": user_text})
-    log_step(conv.id, turn_id, "user", text=user_text, vehicle_id=conv.vehicle_id, session_id=conv.session_id)
+    conv.ui.append({"role": "user", "text": user_text, "mechanic": conv.mechanic, "ts": db.now()})
+    log_step(conv.id, turn_id, "user", text=user_text, vehicle_id=conv.vehicle_id, session_id=conv.session_id,
+             mechanic=conv.mechanic, level=conv.level)
 
     sink: list = []
     sink_token = yandex.USAGE_SINK.set(sink)
