@@ -125,7 +125,8 @@ def repair_summary(conv) -> dict:
 
 def _step_with_links(st: dict) -> str:
     links = ", ".join(f"[{c['label']}](page:{c['manual_id']}/{c['pdf_page']})" for c in st["cites"])
-    return f"{st['idx'] + 1}. {st['title'].rstrip(' :')}" + (f" — {links}" if links else "") + \
+    title = re.sub(r"\s*\((?:[^()]*стр\.[^()]*)\)", "", st["title"]).rstrip(" :.") if links else st["title"].rstrip(" :")
+    return f"{st['idx'] + 1}. {title}" + (f" — {links}" if links else "") + \
         ("".join(f"\n   - {it}" for it in st["items"]) if st["items"] else "")
 
 
