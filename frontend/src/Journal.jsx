@@ -36,7 +36,12 @@ export default function Journal({ vehicleId, onResume }) {
                 <li key={i}>{fmt(x.ts)} · <b>{x.who || 'механик'}</b> {ACT[x.kind] || ''} {x.kind === 'question' ? `«${x.text}»` : x.text}</li>
               ))}</ul>
             </details>
-            {e.resume_id && <button className="resume-btn" onClick={() => onResume(e.resume_id)}>▶ Продолжить с этого места</button>}
+            {e.resume_id && (e.summary?.complete && e.summary?.tickets?.length
+              ? <div className="repair-done">
+                  ✅ <b>Ремонт оформлен: {e.summary.tickets.join(', ')}</b> · ждёт повторной диагностики
+                  <button className="step-more" onClick={() => onResume(e.resume_id, { history: true })}>Открыть историю</button>
+                </div>
+              : <button className="resume-btn" onClick={() => onResume(e.resume_id)}>▶ Продолжить с этого места</button>)}
           </div>
         )
       })}

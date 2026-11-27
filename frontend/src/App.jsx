@@ -44,12 +44,12 @@ export default function App() {
     }
   }
 
-  const resume = async (conversationId) => {
+  const resume = async (conversationId, opts = {}) => {
     setError('')
     try {
       const c = await api.conversation(conversationId)
       sessionStorage.setItem('conv', c.conversation_id)
-      setConv({ ...c, resumed: true })   // «Продолжить с этого места» — сразу к «Ходу ремонта»
+      setConv({ ...c, resumed: !opts.history })   // «Продолжить» — сразу к «Ходу ремонта»; «Открыть историю» — просто лента
     } catch (e) { setError(e.message) }
   }
 

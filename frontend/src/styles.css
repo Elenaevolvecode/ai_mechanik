@@ -291,3 +291,4 @@ details.where[open] > summary h4::after { content: ' ▾'; }
 .back-steps { margin-top: 8px; padding: 8px 14px; border-radius: 18px; border: 1px solid var(--accent); background: var(--card);
   color: var(--accent); font-weight: 700; }
 .back-steps.next { display: block; width: 100%; text-align: left; border-radius: 12px; padding: 12px 14px; font-size: 16px; }
+.repair-done { padding: 10px 12px; border-radius: 10px; background: var(--ok); border: 1px solid var(--ok-b); }
