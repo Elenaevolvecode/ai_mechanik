@@ -745,3 +745,19 @@ def test_fail_last_step_gets_final_with_ticket_prompt(monkeypatch):
     t = r["message"]["text"]
     assert t.startswith("Угол сбит.") and "Осмотр завершён." in t and "Не в норме: шаг 3" in t and "Создать заявку" in t
     assert "повторную запись" in t and "заявка не оформлена" in r["summary"]["text"]
+
+
+def test_novice_steps_in_order_expert_any(monkeypatch):
+    from fastapi.testclient import TestClient
+    from urllib.parse import quote
+    from app import main
+    c = _three_step_conv()
+    monkeypatch.setattr(main, "run_turn", lambda *a, **k: (_ for _ in ()).throw(AssertionError("модель не вызывается")))
+    cl = TestClient(main.app)
+    for name, level in (("Новиков", "novice"), ("Опытов", "expert")):
+        cl.post("/api/login", json={"name": name, "policy_ack": True, "pd_consent": True})
+        cl.post("/api/mechanics/me/level", json={"level": level}, headers={"X-Mechanic": quote(name)})
+    r = cl.post(f"/api/conversations/{c.id}/steps/2/result", json={"result": "ok"}, headers={"X-Mechanic": quote("Новиков")})
+    assert r.status_code == 409 and "шаг 1" in r.json()["detail"]
+    assert cl.post(f"/api/conversations/{c.id}/steps/0/result", json={"result": "ok"}, headers={"X-Mechanic": quote("Новиков")}).status_code == 200
+    assert cl.post(f"/api/conversations/{c.id}/steps/2/result", json={"result": "ok"}, headers={"X-Mechanic": quote("Опытов")}).status_code == 200

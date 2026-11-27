@@ -43,8 +43,8 @@ def step_items_from_ui(ui: list[dict]) -> list[dict]:
             mm = _STEP.match(line)
             if mm:
                 steps.append({"raw": [mm.group(2)]})
-            elif steps and line.strip() and not line.strip().startswith("**"):
-                steps[-1]["raw"].append(_BULLET.sub("", line.strip()))
+            elif steps and line.strip() and not line.strip().startswith("**") and not line.strip().endswith("?"):
+                steps[-1]["raw"].append(_BULLET.sub("", line.strip()))   # вопрос агента («Создать заявку?») — не подпункт
         out = []
         for st in steps:
             raw = st["raw"]

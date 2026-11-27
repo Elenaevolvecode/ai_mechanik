@@ -241,6 +241,12 @@ def step_result(conversation_id: str, idx: int, req: StepResultRequest, x_mechan
     """Результат осмотра по шагу «Хода ремонта»: сохраняется в журнал и сразу передаётся агенту (ход диалога)."""
     conv = _conv(conversation_id)
     name = _mechanic_name(x_mechanic)
+    row = _mechanic_row(name) if name else None
+    if (row or {}).get("level") == "novice" and req.result:   # новичок — строго по порядку шагов
+        cur = conversation_steps(conv)
+        first_open = next((s_["idx"] for s_ in cur if not s_["result"]), None)
+        if first_open is not None and idx > first_open and not (idx < len(cur) and cur[idx]["result"]):
+            raise HTTPException(409, f"Сначала отметьте шаг {first_open + 1}")
     try:
         set_step(conv, idx, mechanic=name, result=req.result, comment=req.comment)
     except KeyError as e:
@@ -263,7 +269,6 @@ def step_result(conversation_id: str, idx: int, req: StepResultRequest, x_mechan
         # детерминированно, без вызова модели
         turn = _scripted_turn(conv, shown, note, name)
     else:
-        row = _mechanic_row(name) if name else None
         turn = run_turn(conv, shown, req.lang, mechanic=name, level=(row or {}).get("level"), agent_note=note)
         conv = Conversation.load(conv.id)
         tail = next_step_text(conv)          # после объяснения и предложения заявки — следующий шаг или итог осмотра

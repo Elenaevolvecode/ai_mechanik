@@ -49,7 +49,7 @@ export default function App() {
     try {
       const c = await api.conversation(conversationId)
       sessionStorage.setItem('conv', c.conversation_id)
-      setConv(c)
+      setConv({ ...c, resumed: true })   // «Продолжить с этого места» — сразу к «Ходу ремонта»
     } catch (e) { setError(e.message) }
   }
 

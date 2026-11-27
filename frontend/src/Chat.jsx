@@ -34,8 +34,15 @@ export default function Chat({ conv, config, lang }) {
     }
   }, [])
 
+  const stepsRef = useRef(null)
+  const skipAutoScroll = useRef(Boolean(conv.resumed))  // «Продолжить»: не прокручивать к последнему сообщению
+  const resumedScrolled = useRef(false)
+  const [repair, setRepair] = useState(null)   // сводка ремонта: проверено X из N
+  const scrollToSteps = () => setTimeout(() => stepsRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 120)
+
   const lastRef = useRef(null)
   useEffect(() => {
+    if (skipAutoScroll.current) { skipAutoScroll.current = false; return }
     // новый ответ агента показываем с начала (шапка карточки), остальное — прокрутка вниз
     const last = messages[messages.length - 1]
     if (!busy && last?.role === 'assistant' && lastRef.current) {
@@ -157,10 +164,14 @@ export default function Chat({ conv, config, lang }) {
                 </div>
                 {m.diagnosis && i === lastDiagIdx && (
                   <StepsPanel convId={conv.conversation_id} refreshKey={`${i}-${stepsKey}`} lang={lang} busy={busy}
+                    panelRef={stepsRef} onSummary={setRepair}
+                    onLoaded={(n) => { if (n && conv.resumed && !resumedScrolled.current) { resumedScrolled.current = true; scrollToSteps() } }}
                     onTurnStart={(t) => { setMessages((ms) => [...ms, { role: 'user', text: t }]); setBusy(true) }}
                     onTurn={(r) => {
                       setBusy(false)
+                      skipAutoScroll.current = true
                       setMessages((ms) => [...ms, r.error ? { role: 'assistant', text: `⚠️ ${r.error}` } : r.message])
+                      scrollToSteps()   // после отметки — обратно к «Ходу ремонта»
                     }} />
                 )}
                 {m.contradiction && (
@@ -196,6 +207,9 @@ export default function Chat({ conv, config, lang }) {
       </div>
 
       <div className="composer">
+        {repair && repair.total > 0 && !repair.complete && (
+          <button className="steps-fab" onClick={scrollToSteps}>📒 Ход ремонта {repair.checked}/{repair.total}</button>
+        )}
         {decision && decision !== 'failed' && (
           <div className="quick">
             {quick.map((q) => (

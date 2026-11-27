@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { canListen, listen } from './voice.js'
-import { api } from './api.js'
+import { api, getMechanic } from './api.js'
 
 const fmt = (iso) => (iso ? new Date(iso).toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : '')
 const DECISION = { repair: '🔴 ремонт', recheck: '🟡 передиагностика', mismatch: '🟡 вероятная ошибка данных', normal: '🟢 норма', failed: '⚪ сбой записи' }
@@ -65,7 +65,8 @@ const RES = { ok: { icon: '✅', title: 'В норме' }, fail: { icon: '❌', 
 
 // Ход ремонта: каждый шаг — заголовок и подпункты; результат осмотра «В норме» / «Не в норме» + комментарий (можно голосом).
 // Результат сохраняется в журнал и сразу уходит агенту: «не в норме» → предложит заявку по этому шагу, «в норме» → следующая причина.
-export function StepsPanel({ convId, refreshKey, lang, busy, onTurnStart, onTurn }) {
+export function StepsPanel({ convId, refreshKey, lang, busy, onTurnStart, onTurn, panelRef, onSummary, onLoaded }) {
+  const level = getMechanic()?.level === 'novice' ? 'novice' : 'expert'   // новичок — строго по порядку
   const [steps, setSteps] = useState([])
   const [open, setOpen] = useState({})
   const [edit, setEdit] = useState(null)       // idx шага, для которого выбираем результат
@@ -74,10 +75,19 @@ export function StepsPanel({ convId, refreshKey, lang, busy, onTurnStart, onTurn
   const stopRef = useRef(null)
   const [summary, setSummary] = useState(null)
   useEffect(() => {
-    api.steps(convId).then(setSteps).catch(() => setSteps([]))
+    api.steps(convId).then((st) => { setSteps(st); onLoaded?.(st.length) }).catch(() => setSteps([]))
     api.summary(convId).then(setSummary).catch(() => setSummary(null))
   }, [convId, refreshKey])
+  useEffect(() => { onSummary?.(summary) }, [summary])
   if (!steps.length) return null
+  const firstOpen = steps.find((x) => !x.result)?.idx      // следующий по порядку непроверенный шаг
+  const blockedBy = (s) => (level === 'novice' && !s.result && firstOpen != null && s.idx > firstOpen ? firstOpen : null)
+  const startEdit = (s) => {
+    const skipped = steps.filter((x) => x.idx < s.idx && !x.result)
+    if (!s.result && skipped.length && level === 'expert' &&
+        !window.confirm(`Шаг ${skipped.map((x) => x.idx + 1).join(', ')} не проверен — всё равно отметить шаг ${s.idx + 1}?`)) return
+    setEdit(s.idx); setComment(s.comment || '')
+  }
 
   const send = async (s, result) => {
     stopRef.current?.()
@@ -101,13 +111,15 @@ export function StepsPanel({ convId, refreshKey, lang, busy, onTurnStart, onTurn
     })
   }
   return (
-    <section className="steps card-box">
+    <section className="steps card-box" ref={panelRef}>
       <h4>📒 Ход ремонта</h4>
+      <div className="muted small">{level === 'novice' ? 'Режим «Новичок»: шаги по порядку — следующий откроется после отметки предыдущего.'
+        : 'Режим «Опытный»: можно в любом порядке, следующий по порядку шаг подсвечен.'}</div>
       {summary && <RepairSummary s={summary} />}
       {steps.map((s) => {
         const long = (s.title + s.items.join(' ')).length > 160
         return (
-          <div key={s.idx} className={'step' + (s.result ? ' ' + s.result : '')}>
+          <div key={s.idx} className={'step' + (s.result ? ' ' + s.result : '') + (s.idx === firstOpen ? ' next' : '') + (blockedBy(s) != null ? ' locked' : '')}>
             <div className={long && !open[s.idx] ? 'step-body clamp' : 'step-body'}>
               <div className="step-title">{s.idx + 1}. {s.title}</div>
               {s.items.length > 0 && <ul className="step-items">{s.items.map((it, j) => <li key={j}>{it}</li>)}</ul>}
@@ -120,11 +132,14 @@ export function StepsPanel({ convId, refreshKey, lang, busy, onTurnStart, onTurn
               <div className="step-result">
                 {RES[s.result].icon} <b>{RES[s.result].title}</b>{s.comment ? ` — ${s.comment}` : ''}
                 <span className="muted small"> · {s.done_by || 'механик'}, {fmt(s.done_at)}</span>
-                <button type="button" className="step-more inline" disabled={busy} onClick={() => { setEdit(s.idx); setComment(s.comment || '') }}>Изменить</button>
+                <button type="button" className="step-more inline" disabled={busy} onClick={() => startEdit(s)}>Изменить</button>
               </div>
             )}
             {!s.result && edit !== s.idx && (
-              <button type="button" className="step-check" disabled={busy} onClick={() => { setEdit(s.idx); setComment('') }}>Отметить результат осмотра</button>
+              blockedBy(s) != null
+                ? <button type="button" className="step-check" disabled>🔒 Сначала шаг {blockedBy(s) + 1}</button>
+                : <button type="button" className="step-check" disabled={busy} onClick={() => startEdit(s)}>
+                    {s.idx === firstOpen ? '➡️ ' : ''}Отметить результат осмотра</button>
             )}
             {edit === s.idx && (
               <div className="step-form">
