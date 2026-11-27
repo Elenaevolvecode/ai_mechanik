@@ -469,6 +469,8 @@ def submit_draft(draft_id: str, urgency: str | None = None) -> dict:
         db.execute("UPDATE drafts SET status = 'pending' WHERE draft_id = ? AND status = 'sending'", (draft_id,))
         raise
     ticket_id = resp["ticket_id"]
+    # заглушка ТОиР нумерует заново после перезапуска: номер может совпасть с уже записанным у нас
+    reused = db.query("SELECT created_at, vehicle_id FROM tickets WHERE ticket_id = ? AND draft_id != ?", (ticket_id, draft_id))
     db.execute("UPDATE drafts SET status = 'sent', ticket_id = ? WHERE draft_id = ?", (ticket_id, draft_id))
     record = {**payload, "urgency_proposed": proposed, "urgency_changed_by_mechanic": payload["urgency"] != proposed}
     db.execute("INSERT INTO tickets(created_at, ticket_id, draft_id, conversation_id, vehicle_id, session_id, anomaly_type, "
@@ -477,6 +479,11 @@ def submit_draft(draft_id: str, urgency: str | None = None) -> dict:
                 payload["urgency"], db.dumps(record)))
     ru = {"low": "низкий", "medium": "средний", "high": "высокий"}
     changed = f" Приоритет изменён механиком: {ru[proposed]} → {ru[payload['urgency']]}." if record["urgency_changed_by_mechanic"] else ""
+    if reused:
+        record["toir_number_reused"] = [dict(r) for r in reused]
+        db.execute("UPDATE tickets SET payload_json = ? WHERE draft_id = ?", (db.dumps(record), draft_id))
+        changed += (f" Внимание: ТОиР уже выдавал номер {ticket_id} ({reused[0]['created_at'][:16]}, {reused[0]['vehicle_id']}) — "
+                    "похоже, сервис заявок перезапускался. Обе заявки сохранены у нас; при сверке ориентируйтесь на машину и время.")
     note = f"Механик подтвердил черновик {draft_id}. Заявка отправлена в ТОиР, номер {ticket_id}.{changed}"
     conv.messages.append({"role": "user", "content": f"[система] {note}"})
     conv.ui.append({"role": "system", "kind": "ticket", "text": f"✅ Заявка {ticket_id} создана{changed}", "ticket_id": ticket_id})

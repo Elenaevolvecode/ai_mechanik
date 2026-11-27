@@ -23,6 +23,8 @@ SYSTEM_STATIC = """Ты — «Цифровой механик», помощни�
 1. Цифры, процедуры, требования и запреты — только из фрагментов search_manual этого диалога, ДОСЛОВНОЙ цитатой в «…»
    и сразу ссылка cite: «<текст>» [<документ>, стр. N](page:<id>/N). Не усиливай и не пересказывай цитаты.
    Ссылки только на найденные страницы. Фрагменты с source «OCR» — только «см. рисунок на стр. N», без цифр.
+1в. Спрашивают про другой двигатель (не той машины, что выбрана) — прямо скажи: «У этой машины <двигатель>; руководства
+   на другие двигатели здесь недоступны, нормы для них не привожу». Затем, если уместно, — норма для двигателя этой машины.
 2. Если найденные страницы не отвечают на вопрос — сначала повтори search_manual с переформулировкой (синонимы: впрыск/
    впрыскивание, форсунка/распылитель, затяжка/момент/Мкр и т. п.) и только потом вывод: «В найденных страницах руководства
    ответа нет». На справочный вопрос (норматив, порядок работ) дефектовку не рекомендуй; дефектовку — только когда речь о
@@ -266,6 +268,9 @@ def run_turn(conv: Conversation, user_text: str, lang: str | None = None, voice:
             reply, removed = drop_unseen_cites(conv, reply)       # проверки — по русскому оригиналу
             if removed:
                 log_step(conv.id, turn_id, "fix", "removed_cites", removed=removed)
+            reply, dropped_norms = drop_unsupported_norms(conv, reply)
+            if dropped_norms:
+                log_step(conv.id, turn_id, "fix", "removed_unsupported_norms", removed=dropped_norms)
             unverified = check_quotes(conv, reply)
             if unverified:
                 log_step(conv.id, turn_id, "quote_check", unverified=unverified)
@@ -416,6 +421,39 @@ def quote_found(quote: str, chunk_texts: list[str]) -> bool:
         if sum(b.size for b in sm.get_matching_blocks()) >= 0.85 * len(q):
             return True
     return False
+
+
+_UNIT_NUM = re.compile(r"(\d+(?:[.,]\d+)?)(?:\s*(?:[-–…]|\.\.\.)\s*(\d+(?:[.,]\d+)?))?\s*(?:[+±]\s*\d+(?:[.,]\d+)?\s*)?"
+                       r"(?:МПа|кПа|кгс|Н[·.*]?\s?м|Нм|мм|°|º|град|об/мин|мин-1|л\b|км\b|бар|атм|psi)", re.IGNORECASE)
+
+
+def drop_unsupported_norms(conv: Conversation, reply: str) -> tuple[str, list[str]]:
+    """Жёсткая защита от выдуманных нормативов: предложение с числом и единицей измерения, которого нет на найденных
+    страницах этого диалога (и в данных самой диагностики/истории/карточки машины), удаляется из ответа."""
+    from .history import vehicle_history
+    from .rag import get_index
+    pages = {(m, p) for m, p in conv.seen_pages}
+    corpus = " ".join(c["text"] for c in get_index().chunks if (c["manual"], c["pdf_page"]) in pages)
+    try:
+        hist = vehicle_history(conv.vehicle_id, conv.session_id)["summary"]
+    except Exception:
+        hist = ""
+    known_src = corpus + " " + json.dumps([conv.diagnosis, conv.vehicle, hist], ensure_ascii=False)
+    known = {n.replace(",", ".") for n in re.findall(r"\d+(?:[.,]\d+)?", known_src)}
+    removed, kept = [], []
+    for part in re.split(r"(?<=[.!?])\s+|\n", reply):
+        bad = [m for m in _UNIT_NUM.finditer(_CITE.sub(" ", part))
+               if any(g and g.replace(",", ".") not in known for g in m.groups())]
+        if bad:
+            removed.append(part.strip())
+        else:
+            kept.append(part)
+    if not removed:
+        return reply, []
+    text = "\n".join(kept).strip()
+    text += ("\n\n⚠️ Часть ответа убрана: в ней были цифры, которых нет в найденных страницах руководства. "
+             "Нормативы — только из руководства на этот двигатель.")
+    return text, removed
 
 
 def check_quotes(conv: Conversation, reply: str) -> list[str]:

@@ -223,3 +223,43 @@ def test_double_confirm_creates_one_ticket():
     assert len(ids) == 1, results
     n = tools.db.query("SELECT count(*) AS n FROM tickets WHERE draft_id = ?", (draft_id,))[0]["n"]
     assert n == 1
+
+
+def test_unsupported_norms_removed():
+    """Цифры с единицами, которых нет на найденных страницах, удаляются из ответа (выдуманное давление в шинах)."""
+    from app.agent import drop_unsupported_norms
+    c = _conv("M333YK47", "S-0005")
+    tools.search_manual(c, "давление начала впрыскивания форсунки")
+    reply = ("В найденных страницах руководства ответа нет.\nОбычно давление в шинах передней оси 6,0–6,5 кгс/см² "
+             "(около 600–650 кПа).\nНорма впрыскивания: «22,6+0,8 МПа» [236-3902150-Б РЭ, стр. 37](page:yamz236_re/37). "
+             "Отклонение 76 %, машина МАЗ-5337.")
+    out, removed = drop_unsupported_norms(c, reply)
+    assert "6,0" not in out and "650" not in out and len(removed) == 1
+    assert "22,6+0,8 МПа" in out and "ответа нет" in out and "5337" in out
+
+
+def test_toir_unavailable_keeps_draft():
+    """ТОиР недоступен: понятная ошибка, черновик не теряется и отправляется после восстановления сервиса."""
+    from fastapi.testclient import TestClient
+    from app.main import app
+    draft_id, _ = _ready_draft()
+    old = tools.settings.toir_url
+    tools.settings.toir_url = "http://127.0.0.1:9"
+    try:
+        r = TestClient(app).post(f"/api/drafts/{draft_id}/confirm")
+    finally:
+        tools.settings.toir_url = old
+    assert r.status_code == 502 and "недоступен" in r.json()["detail"]
+    assert tools.db.query("SELECT status FROM drafts WHERE draft_id = ?", (draft_id,))[0]["status"] == "pending"
+    assert tools.submit_draft(draft_id)["ticket_id"]
+
+
+def test_toir_number_reuse_after_restart(monkeypatch):
+    """После перезапуска заглушки ТОиР номера повторяются: обе заявки храним, механик видит предупреждение."""
+    d1, _ = _ready_draft()
+    d2, _ = _ready_draft()
+    monkeypatch.setattr(tools.services, "create_ticket", lambda payload: {"ticket_id": "TKT-REUSED", "status": "created"})
+    tools.submit_draft(d1)
+    tools.submit_draft(d2)
+    rows = tools.db.query("SELECT payload_json FROM tickets WHERE ticket_id = 'TKT-REUSED'")
+    assert len(rows) == 2 and "toir_number_reused" in rows[1]["payload_json"]
